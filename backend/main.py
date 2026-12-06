@@ -16,10 +16,16 @@ load_dotenv(dotenv_path=BACKEND_DIR / ".env", override=False)
 from fastapi import FastAPI, UploadFile, File
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
 import pandas as pd
 from pydantic import BaseModel, Field
 from cache import RedisCache
 from analysis import analyze_dataframe
+from persistence import (
+    SupabaseConfigurationError,
+    SupabasePersistenceError,
+    persist_dataset_analysis,
+)
 from agent.agent import AgentError, investigate
 from agent.state import dataset_store
 
@@ -126,16 +132,25 @@ async def upload(file: UploadFile = File(...)):
         if UPLOAD_CACHE_ENABLED:
             try:
                 cached = cache.get(csv_bytes)
-                if cached is not None:
-                    logger.info("Cache HIT — returning cached analysis")
-                    dataset_store.set_dataset(
-                        pd.read_csv(io.BytesIO(csv_bytes)),
-                        file.filename,
-                    )
-                    return cached
-                logger.info("Cache MISS — performing fresh analysis")
             except Exception as exc:
                 logger.warning("Cache lookup failed — proceeding with analysis: %s", exc)
+                cached = None
+
+            if cached is not None:
+                logger.info("Cache HIT — returning cached analysis")
+                dataset_store.set_dataset(
+                    pd.read_csv(io.BytesIO(csv_bytes)),
+                    file.filename,
+                )
+                report_url = await run_in_threadpool(
+                    persist_dataset_analysis,
+                    file.filename,
+                    csv_bytes,
+                    cached,
+                )
+                return {**cached, "report_url": report_url}
+
+            logger.info("Cache MISS — performing fresh analysis")
 
         # Parse CSV from bytes
         try:
@@ -164,8 +179,21 @@ async def upload(file: UploadFile = File(...)):
             except Exception as exc:
                 logger.warning("Failed to cache analysis result: %s", exc)
 
-        return result
+        report_url = await run_in_threadpool(
+            persist_dataset_analysis,
+            file.filename,
+            csv_bytes,
+            result,
+        )
 
+        return {**result, "report_url": report_url}
+
+    except SupabaseConfigurationError as exc:
+        logger.error("Supabase configuration error: %s", exc)
+        return JSONResponse(content={"error": str(exc)}, status_code=503)
+    except SupabasePersistenceError as exc:
+        logger.exception("Supabase persistence failed")
+        return JSONResponse(content={"error": str(exc)}, status_code=502)
     except Exception:
         logger.exception("Unexpected error while processing upload")
         return JSONResponse(

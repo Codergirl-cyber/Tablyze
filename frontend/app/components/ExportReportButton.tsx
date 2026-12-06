@@ -11,6 +11,8 @@ interface ExportReportButtonProps {
   fileName: string;
   /** Whether analysis results are ready */
   hasAnalysis: boolean;
+  /** Temporary download URL for the PDF saved with the uploaded CSV */
+  reportUrl: string | null;
   /** Whether the export is currently in progress */
   isExporting: boolean;
   /** Called when export starts */
@@ -98,6 +100,7 @@ export default function ExportReportButton({
   dashboardRef,
   fileName,
   hasAnalysis,
+  reportUrl,
   isExporting,
   onExportStart,
   onExportEnd,
@@ -346,61 +349,74 @@ export default function ExportReportButton({
   if (!hasAnalysis) return null;
 
   return (
-    <button
-      onClick={generateReport}
-      disabled={exporting}
-      className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg font-medium text-sm transition-all duration-150 
-        ${
-          exporting
-            ? "bg-gray-200 text-gray-500 cursor-not-allowed"
-            : "bg-gray-900 text-white hover:bg-gray-800 active:bg-gray-900"
-        }`}
-      aria-label="Export report as PDF"
-    >
-      {exporting ? (
-        <>
-          <svg
-            className="animate-spin h-4 w-4 text-gray-500"
-            xmlns="http://www.w3.org/2000/svg"
-            fill="none"
-            viewBox="0 0 24 24"
-          >
-            <circle
-              className="opacity-25"
-              cx="12"
-              cy="12"
-              r="10"
+    <>
+      <button
+        onClick={generateReport}
+        disabled={exporting}
+        className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg font-medium text-sm transition-all duration-150
+          ${
+            exporting
+              ? "bg-gray-200 text-gray-500 cursor-not-allowed"
+              : "bg-gray-900 text-white hover:bg-gray-800 active:bg-gray-900"
+          }`}
+        aria-label="Export report as PDF"
+      >
+        {exporting ? (
+          <>
+            <svg
+              className="animate-spin h-4 w-4 text-gray-500"
+              xmlns="http://www.w3.org/2000/svg"
+              fill="none"
+              viewBox="0 0 24 24"
+            >
+              <circle
+                className="opacity-25"
+                cx="12"
+                cy="12"
+                r="10"
+                stroke="currentColor"
+                strokeWidth="4"
+              />
+              <path
+                className="opacity-75"
+                fill="currentColor"
+                d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+              />
+            </svg>
+            Generating PDF…
+          </>
+        ) : (
+          <>
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              className="h-4 w-4"
+              fill="none"
+              viewBox="0 0 24 24"
               stroke="currentColor"
-              strokeWidth="4"
-            />
-            <path
-              className="opacity-75"
-              fill="currentColor"
-              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-            />
-          </svg>
-          Generating PDF…
-        </>
-      ) : (
-        <>
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            className="h-4 w-4"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={2}
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-            />
-          </svg>
-          Export Report
-        </>
+              strokeWidth={2}
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+              />
+            </svg>
+            Export Report
+          </>
+        )}
+      </button>
+      {reportUrl && (
+        <a
+          href={reportUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
+          aria-label="Download saved analysis PDF"
+        >
+          Download saved PDF
+        </a>
       )}
-    </button>
+    </>
   );
 }
 

@@ -464,6 +464,11 @@ export default function Home() {
                       dashboardRef={dashboardRef}
                       fileName={selectedFileName?.split(" • ")[0] || file?.name || "dataset"}
                       hasAnalysis={hasAnalysis}
+                      reportUrl={
+                        typeof result?.report_url === "string"
+                          ? result.report_url
+                          : null
+                      }
                       isExporting={isExporting}
                       onExportStart={() => setIsExporting(true)}
                       onExportEnd={() => setIsExporting(false)}
