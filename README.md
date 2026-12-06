@@ -111,7 +111,21 @@ Create a `.env` file inside the backend folder (see `backend/.env.example`).
 
 ```env
 GROQ_API_KEY=your_api_key_here
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SECRET_KEY=your-supabase-secret-key
+SUPABASE_STORAGE_BUCKET=bucket1
 ```
+
+### Supabase persistence
+
+The upload endpoint stores each CSV and a complete analysis PDF in the private Supabase Storage bucket `bucket1`, alongside the analysis record in the `dataset_analyses` Postgres table. The dashboard provides a temporary signed link to download the stored PDF.
+
+1. Create a Supabase project.
+2. Run the complete [`supabase/schema.sql`](./supabase/schema.sql) in the SQL Editor for that same project. It creates the `public.dataset_analyses` table and `bucket1`, grants the backend service role the required table access, and requests a PostgREST schema-cache reload.
+3. Add `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and optionally `SUPABASE_STORAGE_BUCKET` to `backend/.env` (locally) and the backend deployment environment. Find the project URL and secret key in your Supabase project's API settings. The bucket setting defaults to `bucket1`.
+4. Restart/redeploy the backend.
+
+Keep the secret key server-side and never expose it in browser code. Row-level security is enabled with no client access policies, and the CSV bucket is private. The saved PDF download link expires after seven days. This app currently has no sign-in, so saved records are not associated with individual users and there is no user-facing history/retrieval page. Each successful upload stores the CSV, the PDF, and one analysis record. Uploads return an explicit error if Supabase is not configured or persistence fails.
 
 ---
 
@@ -138,7 +152,10 @@ tablyze/
 │   ├── main.py
 │   ├── analysis.py
 │   ├── cache.py
+│   ├── persistence.py
+│   ├── reporting.py
 │   ├── requirements.txt
+│   ├── .env.example
 │   ├── pyproject.toml
 │   └── .env
 │

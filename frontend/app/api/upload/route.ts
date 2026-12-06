@@ -1,5 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 export async function POST(request: NextRequest) {
   try {
     const formData = await request.formData();
@@ -9,6 +13,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "No CSV file was provided for upload." },
         { status: 400 }
+      );
+    }
+
+    if (uploadedFile.size > 10 * 1024 * 1024) {
+      return NextResponse.json(
+        { error: "CSV files must be 10 MB or smaller." },
+        { status: 413 }
       );
     }
 
@@ -41,19 +52,35 @@ export async function POST(request: NextRequest) {
 
     const responseText = await upstreamResponse.text();
 
-    // Log first 200 chars of response for debugging
-    console.log(`[Upload Proxy] Backend responded with status ${upstreamResponse.status}: ${responseText.substring(0, 200)}...`);
+    console.log(`[Upload Proxy] Backend responded with status ${upstreamResponse.status}.`);
 
+    let data: unknown;
     try {
-      const data = JSON.parse(responseText);
-      return NextResponse.json(data, { status: upstreamResponse.status });
+      data = JSON.parse(responseText);
     } catch {
+      if (upstreamResponse.ok) {
+        throw new Error("The analysis service returned an invalid response.");
+      }
       console.error("[Upload Proxy] Upstream response is not valid JSON:", responseText);
       return NextResponse.json(
         { error: typeof responseText === "string" ? responseText : String(responseText) },
         { status: upstreamResponse.status }
       );
     }
+
+    if (!upstreamResponse.ok) {
+      return NextResponse.json(data, { status: upstreamResponse.status });
+    }
+
+    if (!isRecord(data)) {
+      console.error("[Upload Proxy] Backend returned an invalid analysis payload.");
+      return NextResponse.json(
+        { error: "The analysis service returned an invalid response." },
+        { status: 502 }
+      );
+    }
+
+    return NextResponse.json(data);
   } catch (error) {
     console.error("[Upload Proxy] Error:", error);
     const message =
