@@ -10,6 +10,10 @@ import {
 
 const SUGGESTIONS: { label: string; question: string }[] = [
   {
+    label: "Summarize this file",
+    question: "Summarize the key findings in the uploaded file and cite relevant evidence.",
+  },
+  {
     label: "What unusual patterns exist?",
     question: "What unusual patterns exist in this dataset?",
   },
@@ -83,14 +87,14 @@ export default function DataAgentSection({
     <div className="mt-6">
       <SectionCard
         title="Data Agent"
-        subtitle="Ask the system to investigate your uploaded dataset"
+        subtitle="Ask the system to investigate your uploaded data"
       >
         {!hasDataset ? (
-          <p className="text-sm text-gray-600">Upload a CSV to start an investigation.</p>
+          <p className="text-sm text-gray-600">Upload a CSV or PDF to start an investigation.</p>
         ) : (
           <p className="text-sm text-gray-600">
-            Ask a natural-language question. The agent will run registered analysis tools and
-            answer using the results.
+            Ask a natural-language question. The agent can use extracted PDF text alongside
+            registered analysis tools to answer using the results.
           </p>
         )}
 

@@ -158,6 +158,23 @@ class AgentInvestigationTests(unittest.TestCase):
         self.assertEqual(result["answer"], "The dataset has three rows.")
         self.assertEqual(result["tools_used"], [])
 
+    def test_pdf_document_context_is_available_to_planner_and_answer(self):
+        context = "The report states that revenue grew by 12%."
+        responses = [
+            json.dumps({"action": "finish", "reason": "The context answers the question."}),
+            json.dumps({"answer": "Revenue grew by 12%.", "evidence": []}),
+        ]
+        with patch.object(agent.llm_client, "complete", side_effect=responses) as complete:
+            result = agent.investigate(
+                "What does the report say about revenue?",
+                self.dataframe,
+                document_context=context,
+            )
+
+        self.assertIn(context, complete.call_args_list[0].args[0][1]["content"])
+        self.assertIn(context, complete.call_args_list[1].args[0][1]["content"])
+        self.assertEqual(result["answer"], "Revenue grew by 12%.")
+
     def test_evidence_must_reference_an_executed_tool(self):
         llm = ScriptedLLM(
             [

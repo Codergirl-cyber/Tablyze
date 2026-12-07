@@ -11,14 +11,14 @@ export async function POST(request: NextRequest) {
 
     if (!(uploadedFile instanceof File)) {
       return NextResponse.json(
-        { error: "No CSV file was provided for upload." },
+        { error: "No CSV or PDF file was provided for upload." },
         { status: 400 }
       );
     }
 
     if (uploadedFile.size > 10 * 1024 * 1024) {
       return NextResponse.json(
-        { error: "CSV files must be 10 MB or smaller." },
+        { error: "Files must be 10 MB or smaller." },
         { status: 413 }
       );
     }
