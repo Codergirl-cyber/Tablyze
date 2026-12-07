@@ -145,7 +145,6 @@ export default function ExportReportButton({
       // 2. Capture all sections in parallel
       // ---------------------------------------------------------------
       const captures = await Promise.all([
-        captureElement(statCardsSection!, "StatCards"),
         captureElement(missingValuesSection!, "MissingValues"),
         captureElement(dataTypesSection!, "DataTypes"),
         captureElement(correlationSection!, "Correlation"),
@@ -153,7 +152,6 @@ export default function ExportReportButton({
       ]);
 
       const [
-        statCardsImg,
         missingValuesImg,
         dataTypesImg,
         correlationImg,
@@ -164,21 +162,6 @@ export default function ExportReportButton({
       // 3. Build PDF
       // ---------------------------------------------------------------
       const doc = new jsPDF("p", "mm", "a4");
-      let pageNum = 1;
-
-      // ---- Helper: add page number footer ----
-      const addFooter = () => {
-        doc.setFontSize(8);
-        doc.setTextColor(180, 180, 180);
-        doc.setFont("helvetica", "normal");
-        doc.text(
-          `Page ${pageNum}`,
-          PAGE_WIDTH / 2,
-          PAGE_HEIGHT - 10,
-          { align: "center" }
-        );
-        pageNum++;
-      };
 
       // ---- Cover Page ----
       doc.setFillColor(17, 24, 39); // gray-900
@@ -194,7 +177,11 @@ export default function ExportReportButton({
       doc.setFontSize(14);
       doc.setFont("helvetica", "normal");
       doc.setTextColor(200, 200, 200);
-      doc.text(fileName || "Unnamed Dataset", PAGE_WIDTH / 2, PAGE_HEIGHT / 2 + 10, {
+      const coverFileName = doc.splitTextToSize(
+        fileName || "Unnamed Dataset",
+        CONTENT_WIDTH
+      );
+      doc.text(coverFileName, PAGE_WIDTH / 2, PAGE_HEIGHT / 2 + 10, {
         align: "center",
       });
 
@@ -211,80 +198,36 @@ export default function ExportReportButton({
         { align: "center" }
       );
 
-      addFooter();
-
       // ---- Helper: add image to PDF with auto-scaling ----
-      const addImageToPage = (
-        imgData: string | null,
-        label: string,
-        preferredHeightMm?: number
-      ): void => {
+      const addImageToPage = (imgData: string | null, label: string): void => {
+        doc.addPage();
+
+        doc.setFontSize(11);
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(30, 30, 30);
+        doc.text(label, MARGIN_LEFT, MARGIN_TOP + 5);
+        doc.setDrawColor(200, 200, 200);
+        doc.line(MARGIN_LEFT, MARGIN_TOP + 7, MARGIN_LEFT + CONTENT_WIDTH, MARGIN_TOP + 7);
+
         if (!imgData) {
           doc.setFontSize(10);
           doc.setTextColor(180, 180, 180);
           doc.setFont("helvetica", "italic");
-          doc.text(
-            `[${label} not available]`,
-            MARGIN_LEFT,
-            MARGIN_TOP + 20
-          );
+          doc.text(`${label} is not available.`, MARGIN_LEFT, MARGIN_TOP + 20);
           return;
         }
 
         const imgProps = doc.getImageProperties(imgData);
-        const imgWidth = imgProps.width;
-        const imgHeight = imgProps.height;
-        const aspectRatio = imgWidth / imgHeight;
-
-        // Calculate dimensions to fit within content area
-        let renderWidth = CONTENT_WIDTH;
-        let renderHeight = renderWidth / aspectRatio;
-
-        // If a preferred height is specified (e.g., for full-width sections)
-        if (preferredHeightMm) {
-          renderHeight = Math.min(renderHeight, preferredHeightMm);
-          renderWidth = renderHeight * aspectRatio;
-          if (renderWidth > CONTENT_WIDTH) {
-            renderWidth = CONTENT_WIDTH;
-            renderHeight = renderWidth / aspectRatio;
-          }
-        }
-
-        // If the rendered image would exceed available page space, scale down
-        const availableHeight = PAGE_HEIGHT - MARGIN_TOP - MARGIN_BOTTOM;
-        if (renderHeight > availableHeight * 0.85) {
-          renderHeight = availableHeight * 0.85;
-          renderWidth = renderHeight * aspectRatio;
-          if (renderWidth > CONTENT_WIDTH) {
-            renderWidth = CONTENT_WIDTH;
-            renderHeight = renderWidth / aspectRatio;
-          }
-        }
-
-        // Check if there's enough room on current page; if not, add a new page
-        const spaceNeeded = renderHeight + 15; // 15mm for header/title
-        if (MARGIN_TOP + spaceNeeded > PAGE_HEIGHT - MARGIN_BOTTOM) {
-          doc.addPage();
-        }
-
-        const yPos = MARGIN_TOP;
-
-        // Draw label
-        doc.setFontSize(11);
-        doc.setFont("helvetica", "bold");
-        doc.setTextColor(30, 30, 30);
-        doc.text(label, MARGIN_LEFT, yPos + 5);
-
-        // Draw a thin line under the label
-        doc.setDrawColor(200, 200, 200);
-        doc.line(MARGIN_LEFT, yPos + 7, MARGIN_LEFT + CONTENT_WIDTH, yPos + 7);
-
-        // Center the image horizontally
+        const imageTop = MARGIN_TOP + 12;
+        const maxImageHeight = PAGE_HEIGHT - imageTop - MARGIN_BOTTOM;
+        const scale = Math.min(
+          CONTENT_WIDTH / imgProps.width,
+          maxImageHeight / imgProps.height
+        );
+        const renderWidth = imgProps.width * scale;
+        const renderHeight = imgProps.height * scale;
         const xOffset = MARGIN_LEFT + (CONTENT_WIDTH - renderWidth) / 2;
-        doc.addImage(imgData, "PNG", xOffset, yPos + 12, renderWidth, renderHeight);
-
-        // Add a page break after each section
-        doc.addPage();
+        doc.addImage(imgData, "PNG", xOffset, imageTop, renderWidth, renderHeight);
       };
 
       // ---- Dataset Overview (text-based) ----
@@ -301,6 +244,7 @@ export default function ExportReportButton({
       }
 
       // ---- Page 2: Dataset Overview ----
+      doc.addPage();
       doc.setFontSize(16);
       doc.setFont("helvetica", "bold");
       doc.setTextColor(30, 30, 30);
@@ -323,14 +267,22 @@ export default function ExportReportButton({
         overviewY += 10;
       }
 
-      addFooter();
-
       // ---- Remaining sections as captured images ----
-      addImageToPage(statCardsImg, "Overview Statistics");
       addImageToPage(missingValuesImg, "Missing Values");
       addImageToPage(dataTypesImg, "Data Types");
       addImageToPage(correlationImg, "Correlation Heatmap");
       addImageToPage(summaryStatsImg, "Summary Statistics");
+
+      const pageCount = doc.getNumberOfPages();
+      for (let page = 1; page <= pageCount; page++) {
+        doc.setPage(page);
+        doc.setFontSize(8);
+        doc.setTextColor(150, 150, 150);
+        doc.setFont("helvetica", "normal");
+        doc.text(`Page ${page} of ${pageCount}`, PAGE_WIDTH / 2, PAGE_HEIGHT - 10, {
+          align: "center",
+        });
+      }
 
       // ---- Save the PDF ----
       const safeFileName = fileName
