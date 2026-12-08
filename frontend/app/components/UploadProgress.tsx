@@ -16,8 +16,8 @@ interface StageConfig {
 }
 
 const STAGES: StageConfig[] = [
-  { key: "uploading", label: "Uploading CSV..." },
-  { key: "parsing", label: "Parsing dataset..." },
+  { key: "uploading", label: "Uploading file..." },
+  { key: "parsing", label: "Extracting file data..." },
   { key: "computing", label: "Computing statistics..." },
   { key: "finalizing", label: "Finalizing dashboard..." },
 ];

@@ -90,6 +90,33 @@ class SupabasePersistenceTests(unittest.TestCase):
 
         self.client.storage.from_.assert_called_once_with("custom-bucket")
 
+    @patch.dict(
+        os.environ,
+        {
+            "SUPABASE_URL": "https://example.supabase.co",
+            "SUPABASE_SECRET_KEY": "test-secret",
+        },
+    )
+    @patch("persistence.create_client")
+    def test_persists_uploaded_pdf_with_pdf_content_type(self, create_client):
+        create_client.return_value = self.client
+        pdf_bytes = b"%PDF-1.7 source"
+
+        persist_dataset_analysis(
+            "report.pdf",
+            pdf_bytes,
+            {"rows": 1},
+            content_type="application/pdf",
+        )
+
+        source_upload, _ = self.storage.upload.call_args_list
+        self.assertTrue(source_upload.args[0].endswith("/report.pdf"))
+        self.assertEqual(source_upload.args[1], pdf_bytes)
+        self.assertEqual(
+            source_upload.kwargs["file_options"]["content-type"],
+            "application/pdf",
+        )
+
     @patch.dict(os.environ, {}, clear=True)
     @patch("persistence.create_client")
     def test_requires_backend_supabase_configuration(self, create_client):

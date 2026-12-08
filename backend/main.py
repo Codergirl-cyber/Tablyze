@@ -28,6 +28,7 @@ from persistence import (
 )
 from agent.agent import AgentError, investigate
 from agent.state import dataset_store
+from pdf_processing import PDFProcessingError, extract_pdf
 
 # Configure structured logging
 logging.basicConfig(level=logging.INFO)
@@ -101,11 +102,20 @@ def debug_env():
 @app.post("/upload")
 async def upload(file: UploadFile = File(...)):
     try:
-        if not file.filename or not file.filename.lower().endswith(".csv"):
+        if not file.filename:
             return JSONResponse(
-                content={"error": "Please upload a CSV file."},
+                content={"error": "Please upload a CSV or PDF file."},
                 status_code=400,
             )
+
+        extension = Path(file.filename).suffix.lower()
+        if extension not in {".csv", ".pdf"}:
+            return JSONResponse(
+                content={"error": "Please upload a CSV or PDF file."},
+                status_code=400,
+            )
+        is_pdf = extension == ".pdf"
+        file_type = "PDF" if is_pdf else "CSV"
 
         # Read the upload in bounded chunks so oversized files are rejected early.
         chunks = []
@@ -114,24 +124,24 @@ async def upload(file: UploadFile = File(...)):
             total_bytes += len(chunk)
             if total_bytes > MAX_UPLOAD_BYTES:
                 return JSONResponse(
-                    content={"error": "CSV files must be 10 MB or smaller."},
+                    content={"error": f"{file_type} files must be 10 MB or smaller."},
                     status_code=413,
                 )
             chunks.append(chunk)
 
-        csv_bytes = b"".join(chunks)
-        if len(csv_bytes) > MAX_UPLOAD_BYTES:
+        file_bytes = b"".join(chunks)
+        if len(file_bytes) > MAX_UPLOAD_BYTES:
             return JSONResponse(
-                content={"error": "CSV files must be 10 MB or smaller."},
+                content={"error": f"{file_type} files must be 10 MB or smaller."},
                 status_code=413,
             )
 
         # ------------------------------------------------------------------
-        # Try fetching cached analysis results for this exact CSV content
+        # Try fetching cached analysis results for this exact CSV content.
         # ------------------------------------------------------------------
-        if UPLOAD_CACHE_ENABLED:
+        if UPLOAD_CACHE_ENABLED and not is_pdf:
             try:
-                cached = cache.get(csv_bytes)
+                cached = cache.get(file_bytes)
             except Exception as exc:
                 logger.warning("Cache lookup failed — proceeding with analysis: %s", exc)
                 cached = None
@@ -139,52 +149,83 @@ async def upload(file: UploadFile = File(...)):
             if cached is not None:
                 logger.info("Cache HIT — returning cached analysis")
                 dataset_store.set_dataset(
-                    pd.read_csv(io.BytesIO(csv_bytes)),
+                    pd.read_csv(io.BytesIO(file_bytes)),
                     file.filename,
                 )
                 report_url = await run_in_threadpool(
                     persist_dataset_analysis,
                     file.filename,
-                    csv_bytes,
+                    file_bytes,
                     cached,
                 )
                 return {**cached, "report_url": report_url}
 
             logger.info("Cache MISS — performing fresh analysis")
 
-        # Parse CSV from bytes
-        try:
-            df = pd.read_csv(io.BytesIO(csv_bytes))
-        except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError) as exc:
-            return JSONResponse(
-                content={"error": f"Invalid CSV file: {exc}"},
-                status_code=400,
-            )
-        except Exception:
-            logger.exception("CSV parsing failed unexpectedly")
-            return JSONResponse(
-                content={"error": "The CSV file could not be processed."},
-                status_code=422,
-            )
+        document_context = None
+        pdf_metadata = None
+        if is_pdf:
+            try:
+                extraction = await run_in_threadpool(extract_pdf, file_bytes)
+            except PDFProcessingError as exc:
+                return JSONResponse(
+                    content={"error": str(exc)},
+                    status_code=exc.status_code,
+                )
+            df = extraction.dataframe
+            document_context = extraction.document_text
+            pdf_metadata = {
+                "pages": extraction.page_count,
+                "tables_found": extraction.table_count,
+                "ocr_pages": extraction.ocr_pages,
+                "dataframe_source": extraction.dataframe_source,
+            }
+        else:
+            try:
+                df = pd.read_csv(io.BytesIO(file_bytes))
+            except (pd.errors.EmptyDataError, pd.errors.ParserError, UnicodeDecodeError) as exc:
+                return JSONResponse(
+                    content={"error": f"Invalid CSV file: {exc}"},
+                    status_code=400,
+                )
+            except Exception:
+                logger.exception("CSV parsing failed unexpectedly")
+                return JSONResponse(
+                    content={"error": "The CSV file could not be processed."},
+                    status_code=422,
+                )
 
         result = analyze_dataframe(df)
-        dataset_store.set_dataset(df, file.filename)
+        if pdf_metadata is not None:
+            result["pdf_metadata"] = pdf_metadata
+            dataset_store.set_dataset(df, file.filename, document_context)
+        else:
+            dataset_store.set_dataset(df, file.filename)
 
         # ------------------------------------------------------------------
         # Store the analysis result in the cache for future requests
         # ------------------------------------------------------------------
-        if UPLOAD_CACHE_ENABLED:
+        if UPLOAD_CACHE_ENABLED and not is_pdf:
             try:
-                cache.set(csv_bytes, result)
+                cache.set(file_bytes, result)
             except Exception as exc:
                 logger.warning("Failed to cache analysis result: %s", exc)
 
-        report_url = await run_in_threadpool(
-            persist_dataset_analysis,
-            file.filename,
-            csv_bytes,
-            result,
-        )
+        if is_pdf:
+            report_url = await run_in_threadpool(
+                persist_dataset_analysis,
+                file.filename,
+                file_bytes,
+                result,
+                content_type="application/pdf",
+            )
+        else:
+            report_url = await run_in_threadpool(
+                persist_dataset_analysis,
+                file.filename,
+                file_bytes,
+                result,
+            )
 
         return {**result, "report_url": report_url}
 
@@ -208,14 +249,18 @@ def agent_investigate(body: InvestigateRequest):
     if stored is None:
         return JSONResponse(
             content={
-                "error": "No dataset uploaded. Upload a CSV via POST /upload first.",
+                "error": "No dataset uploaded. Upload a CSV or PDF via POST /upload first.",
                 "code": "no_dataset",
             },
             status_code=400,
         )
 
     try:
-        payload = investigate(body.question, stored.dataframe)
+        payload = investigate(
+            body.question,
+            stored.dataframe,
+            document_context=stored.document_context,
+        )
         return {
             "question": payload["question"],
             "answer": payload["answer"],

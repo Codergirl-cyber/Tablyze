@@ -24,8 +24,9 @@ class SupabasePersistenceError(Exception):
 
 def persist_dataset_analysis(
     filename: str,
-    csv_bytes: bytes,
+    file_bytes: bytes,
     analysis: dict,
+    content_type: str = "text/csv",
 ) -> str:
 
     supabase_url = os.getenv("SUPABASE_URL", "").strip()
@@ -50,7 +51,7 @@ def persist_dataset_analysis(
             "Check the backend Supabase settings."
         ) from exc
 
-    safe_filename = re.sub(r"[^\w\.-]", "_", filename) or "upload.csv"
+    safe_filename = re.sub(r"[^\w\.-]", "_", filename) or "upload"
 
     report_filename = (
         f"{safe_filename.rsplit('.', 1)[0]}-analysis.pdf"
@@ -73,20 +74,20 @@ def persist_dataset_analysis(
 
     uploaded_paths = []
 
-    # Upload CSV
+    # Upload the original file.
     try:
         storage.upload(
             storage_path,
-            csv_bytes,
+            file_bytes,
             file_options={
-                "content-type": "text/csv",
+                "content-type": content_type,
                 "upsert": "false",
             },
         )
 
     except Exception as exc:
         raise SupabasePersistenceError(
-            f"Could not save the CSV file to Supabase Storage: {exc}"
+            f"Could not save the uploaded file to Supabase Storage: {exc}"
         ) from exc
 
     # Upload PDF
@@ -143,7 +144,7 @@ def persist_dataset_analysis(
                 "filename": filename,
                 "storage_path": storage_path,
                 "report_storage_path": report_storage_path,
-                "file_size": len(csv_bytes),
+                "file_size": len(file_bytes),
                 "analysis": analysis,
             }
         ).execute()

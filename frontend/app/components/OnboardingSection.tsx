@@ -63,9 +63,9 @@ export default function OnboardingSection({
               Analyze your dataset in seconds
             </h2>
             <p className="mt-2 text-sm sm:text-base text-gray-600 leading-relaxed max-w-lg">
-              Upload a CSV file and instantly get a complete profile of your
-              data — missing values, data types, correlations, and summary
-              statistics.
+              Upload a CSV or PDF and instantly get a complete profile of
+              extracted data — missing values, data types, correlations, and
+              summary statistics.
             </p>
           </div>
         </div>
@@ -115,7 +115,7 @@ export default function OnboardingSection({
         {/* Bottom CTA section */}
         <div className="px-6 sm:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-4 bg-gray-50/80">
           <p className="text-sm text-gray-600">
-            Don&apos;t have a CSV handy? Try the sample dataset.
+            Don&apos;t have a file handy? Try the sample CSV dataset.
           </p>
           <button
             type="button"

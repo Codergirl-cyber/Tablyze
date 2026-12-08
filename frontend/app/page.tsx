@@ -39,10 +39,14 @@ export default function Home() {
   const [uploadSession, setUploadSession] = useState(0);
 
   const formatFileLabel = (file: File) => `${file.name} • ${(file.size / 1024).toFixed(1)} KB`;
-  const isCsvFile = (candidate: File | null) => {
+  const isSupportedFile = (candidate: File | null) => {
     if (!candidate) return false;
     const fileName = candidate.name.toLowerCase();
-    return candidate.type === "text/csv" || fileName.endsWith(".csv");
+    return (
+      candidate.type === "text/csv" ||
+      fileName.endsWith(".csv") ||
+      fileName.endsWith(".pdf")
+    );
   };
 
   const selectFile = (selected: File | null) => {
@@ -52,15 +56,15 @@ export default function Home() {
       return;
     }
 
-    if (!isCsvFile(selected)) {
-      setUploadError("Please choose a valid CSV file.");
+    if (!isSupportedFile(selected)) {
+      setUploadError("Please choose a valid CSV or PDF file.");
       setFile(null);
       setSelectedFileName(null);
       return;
     }
 
     if (selected.size > MAX_FILE_SIZE) {
-      setUploadError("CSV files must be 10 MB or smaller.");
+      setUploadError("Files must be 10 MB or smaller.");
       setFile(null);
       setSelectedFileName(null);
       return;
@@ -210,7 +214,7 @@ export default function Home() {
     if (!result || typeof result !== "object") return null;
 
     if (result.error) {
-      return { error: String(result.error) };
+      return { error: String(result.error), pdfMetadata: null };
     }
 
     const rows = typeof result.rows === "number" ? result.rows : undefined;
@@ -300,6 +304,10 @@ export default function Home() {
     }));
 
     const summaryRowsForTable = summaryRows as Array<Record<string, React.ReactNode>>;
+    const pdfMetadata =
+      result.pdf_metadata && typeof result.pdf_metadata === "object"
+        ? (result.pdf_metadata as Record<string, unknown>)
+        : null;
 
     return {
       rows,
@@ -312,6 +320,7 @@ export default function Home() {
       dataTypesEntries,
       correlationMatrix: result.correlation_matrix || {},
       categoricalTopFrequencies: result.categorical_top_frequencies || {},
+      pdfMetadata,
     };
   }, [result]);
 
@@ -326,14 +335,14 @@ export default function Home() {
         <div className="bg-white shadow-sm border border-gray-200 rounded-2xl p-4 sm:p-6">
           <DashboardShell
             title="Tablyze"
-            subtitle="Upload a CSV and explore dataset profiling results."
+            subtitle="Upload a CSV or PDF and explore dataset profiling results."
           >
             <div className="flex flex-col gap-4">
               <div className="flex flex-col gap-4">
                 <div
                   role="button"
                   tabIndex={0}
-                  aria-label="Upload CSV file"
+                  aria-label="Upload CSV or PDF file"
                   onClick={() => fileInputRef.current?.click()}
                   onKeyDown={handleDropZoneKeyDown}
                   onDrop={handleDrop}
@@ -348,7 +357,7 @@ export default function Home() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept=".csv"
+                    accept=".csv,.pdf,application/pdf,text/csv"
                     disabled={isUploading}
                     onChange={handleInputChange}
                     className="hidden"
@@ -365,13 +374,13 @@ export default function Home() {
                       </svg>
                     </div>
                     <span className="text-base font-semibold text-gray-900">
-                      Drag and drop your CSV here, or{" "}
+                      Drag and drop your CSV or PDF here, or{" "}
                       <span className="text-gray-900 underline underline-offset-2 decoration-gray-300 hover:decoration-gray-900 transition-all duration-200">
                         browse files
                       </span>
                     </span>
                     <span className="text-sm text-gray-500">
-                      Only CSV files are accepted — up to 10 MB
+                      CSV and PDF files are accepted — up to 10 MB
                     </span>
                     <span className={`mt-3 inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition-all duration-200 ${
                       selectedFileName
@@ -600,6 +609,18 @@ export default function Home() {
                       hint="Rows duplicated across all columns"
                     />
                   </div>
+
+                  {derived?.pdfMetadata ? (
+                    <div className="mt-4 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-600">
+                      PDF analyzed: {String(derived.pdfMetadata.pages ?? 0)} pages,{" "}
+                      {String(derived.pdfMetadata.tables_found ?? 0)} tables detected
+                      {Array.isArray(derived.pdfMetadata.ocr_pages) &&
+                      derived.pdfMetadata.ocr_pages.length > 0
+                        ? `, OCR used on ${derived.pdfMetadata.ocr_pages.length} pages`
+                        : ""}
+                      .
+                    </div>
+                  ) : null}
 
                   <div className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-4">
                     <div className="lg:col-span-2" data-export-section="missing-values">
