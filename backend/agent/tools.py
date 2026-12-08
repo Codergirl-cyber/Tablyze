@@ -14,12 +14,12 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "profile_dataset": (
         "Overview: row/column counts, column names, data types, duplicate row count."
     ),
-    "get_missing_values": "Per-column missing (null) value counts.",
+    "get_missing_values": "Per-column missing value counts and percentages.",
     "get_duplicate_count": "Count of fully duplicate rows.",
-    "get_numeric_statistics": "Descriptive statistics for numeric columns (mean, std, min, max, quartiles).",
-    "get_outlier_counts": "Tukey IQR outlier counts and bounds per numeric column.",
-    "get_correlations": "Pearson correlation matrix for numeric columns (empty if fewer than two).",
-    "get_categorical_frequencies": "Top 5 value frequencies for non-numeric columns.",
+    "get_numeric_statistics": "Descriptive statistics for measurable numeric columns, excluding identifiers.",
+    "get_outlier_counts": "Tukey IQR outlier counts and bounds for measurable numeric columns.",
+    "get_correlations": "Pearson correlations for variable numeric columns, excluding identifiers and constants.",
+    "get_categorical_frequencies": "Top 5 value frequencies for categorical, date, boolean, and identifier columns.",
 }
 
 
@@ -35,6 +35,7 @@ def profile_dataset(df: pd.DataFrame, analysis: dict) -> dict[str, Any]:
             "columns": analysis["columns"],
             "column_names": analysis["column_names"],
             "dtypes": analysis["dtypes"],
+            "column_types": analysis["column_types"],
             "duplicate_rows": analysis["duplicate_rows"],
         },
     )
@@ -48,6 +49,7 @@ def get_missing_values(df: pd.DataFrame, analysis: dict) -> dict[str, Any]:
         "get_missing_values",
         {
             "missing_values": analysis["missing_values"],
+            "missing_percentages": analysis["missing_percentages"],
             "columns_with_missing": cols_with_missing,
             "total_missing_cells": int(sum(analysis["missing_values"].values())),
         },

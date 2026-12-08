@@ -12,8 +12,8 @@ import {
   Legend,
 } from "recharts";
 
-type DtypesPieChartProps = {
-  dtypes: Record<string, string>;
+type ColumnTypesPieChartProps = {
+  columnTypes: Record<string, string>;
 };
 
 const COLORS = {
@@ -32,18 +32,28 @@ const COLORS = {
   ],
 } as const;
 
+const TYPE_LABELS: Record<string, string> = {
+  numeric: "Numeric",
+  categorical: "Categorical",
+  date: "Date",
+  boolean: "Boolean",
+  identifier: "Identifier",
+};
+
 function colorForKey(key: string, index: number) {
   if (key === "other") return COLORS.other;
   return COLORS.palette[index % COLORS.palette.length];
 }
 
 
-export default function DataTypesPieChart({ dtypes }: DtypesPieChartProps) {
+export default function DataTypesPieChart({
+  columnTypes,
+}: ColumnTypesPieChartProps) {
   const data = useMemo(() => {
     const counts = new Map<string, number>();
 
-    for (const [, dtype] of Object.entries(dtypes || {})) {
-      const normalized = String(dtype ?? "");
+    for (const [, columnType] of Object.entries(columnTypes || {})) {
+      const normalized = String(columnType ?? "");
       if (!normalized) continue;
       counts.set(normalized, (counts.get(normalized) ?? 0) + 1);
     }
@@ -72,7 +82,7 @@ export default function DataTypesPieChart({ dtypes }: DtypesPieChartProps) {
       result.push({ name: "other", key: "other", value: otherValue });
     }
     return result;
-  }, [dtypes]);
+  }, [columnTypes]);
 
   const hasAny = data.reduce((acc, d) => acc + d.value, 0) > 0;
 
@@ -86,7 +96,7 @@ export default function DataTypesPieChart({ dtypes }: DtypesPieChartProps) {
 
   return (
     <motion.div
-      className="w-full h-[220px] sm:h-[320px]"
+      className="h-[260px] w-full sm:h-[300px]"
       variants={fadeIn}
       initial="hidden"
       animate="visible"
@@ -98,21 +108,21 @@ export default function DataTypesPieChart({ dtypes }: DtypesPieChartProps) {
               return [`${value}`, String(name)];
             }}
           />
-          <Legend />
+          <Legend
+            verticalAlign="bottom"
+            formatter={(value: string) =>
+              TYPE_LABELS[value] ?? value.replace(/_/g, " ")
+            }
+          />
           <Pie
             data={data}
             dataKey="value"
             nameKey="name"
             cx="50%"
-            cy="50%"
-            outerRadius="85%"
-            innerRadius="45%"
+            cy="46%"
+            outerRadius="70%"
+            innerRadius="42%"
             paddingAngle={2}
-            label={(entry) => {
-              const v = entry?.value ?? 0;
-              if (typeof v !== "number" || v <= 0) return "";
-              return `${entry.name}: ${v}`;
-            }}
           >
             {data.map((entry, idx) => (
               <Cell key={entry.key} fill={colorForKey(entry.key, idx)} />

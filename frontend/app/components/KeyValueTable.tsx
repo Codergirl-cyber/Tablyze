@@ -3,7 +3,7 @@
 import React from "react";
 import { motion } from "framer-motion";
 
-type Row = Record<string, React.ReactNode>;
+type Row = Record<string, unknown>;
 
 function toRenderable(value: unknown): React.ReactNode {
   if (value === null || value === undefined) return "—";
@@ -49,15 +49,20 @@ export default function KeyValueTable({
   );
 
   return (
-    <div className="overflow-x-auto">
-      <table className="min-w-full text-sm">
+    <div
+      className="max-h-[420px] overflow-auto rounded-lg border border-gray-100"
+      role="region"
+      aria-label="Scrollable data table"
+      tabIndex={0}
+    >
+      <table className="min-w-max w-full text-sm">
         <thead>
           <tr className="text-left text-gray-600">
-          {headers.map((h) => (
+            {headers.map((h) => (
               <th
                 key={h}
                 scope="col"
-                className="px-3 py-2 font-semibold border-b border-gray-100 bg-white sticky top-0 text-xs sm:text-sm text-gray-500 uppercase tracking-wide"
+                className="sticky top-0 z-10 border-b border-gray-100 bg-white px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 sm:text-sm"
               >
                 {h}
               </th>

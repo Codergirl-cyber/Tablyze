@@ -9,7 +9,7 @@ Built with **Next.js**, **FastAPI**, **Pandas**, **Plotly**, and **Groq AI**.
 ## ✨ Features
 
 - 📂 Upload CSV and PDF files
-- 📄 Extract PDF text and tables, including scanned pages with OCR
+- 📄 Extract tables and searchable text from PDFs
 - 📈 Interactive dashboard
 - 📊 Summary statistics
 - 🔍 Missing value analysis
@@ -35,7 +35,6 @@ Built with **Next.js**, **FastAPI**, **Pandas**, **Plotly**, and **Groq AI**.
 - Pandas
 - NumPy
 - PyMuPDF and pdfplumber
-- Tesseract OCR
 - Uvicorn
 
 ### AI
@@ -130,9 +129,9 @@ The upload endpoint stores each uploaded CSV or PDF and a complete analysis PDF 
 
 Keep the secret key server-side and never expose it in browser code. Row-level security is enabled with no client access policies, and the storage bucket is private. The saved analysis PDF download link expires after seven days. This app currently has no sign-in, so saved records are not associated with individual users and there is no user-facing history/retrieval page. Each successful upload stores the original file, the analysis PDF, and one analysis record. Uploads return an explicit error if Supabase is not configured or persistence fails.
 
-### PDF extraction and OCR
+### PDF table extraction
 
-The backend uses PyMuPDF and pdfplumber to read PDF text and tables. Scanned pages are rendered and OCR'd with Tesseract. Install the Tesseract executable on the backend host; it is separate from the Python dependencies. On Windows, install Tesseract and set `TESSERACT_CMD` to the full path of `tesseract.exe` if it is not on `PATH`. On Linux, install the `tesseract-ocr` system package. Text extracted from PDFs is available to the Data Agent, while the largest compatible extracted table is analyzed by the same Pandas pipeline as CSV data.
+The backend uses PyMuPDF and pdfplumber to read selectable PDF text and tables. PDFs must contain at least one usable table, and extracted tables must share a consistent column layout; text-only or scanned PDFs are rejected. Compatible tables are combined and analyzed by the same Pandas pipeline as CSV data, and the dashboard previews the extracted records. Searchable PDF text is also available to the Data Agent.
 
 ---
 
@@ -177,7 +176,7 @@ tablyze/
 ## How It Works
 
 1. Upload a CSV or PDF file.
-2. FastAPI parses CSV data or extracts PDF tables/text (using OCR for scanned pages).
+2. FastAPI parses CSV data or extracts structurally consistent tables and searchable text from PDFs.
 3. FastAPI processes the extracted dataset using Pandas.
 4. Statistical summaries are generated.
 5. Correlations and missing values are computed.

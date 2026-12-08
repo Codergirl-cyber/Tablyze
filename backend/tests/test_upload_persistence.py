@@ -9,7 +9,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import main  # noqa: E402
-from pdf_processing import PDFExtraction  # noqa: E402
+from pdf_processing import PDFExtraction, PDFProcessingError  # noqa: E402
 from persistence import SupabasePersistenceError  # noqa: E402
 
 
@@ -43,6 +43,37 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
             analysis,
         )
 
+    async def test_csv_upload_returns_semantic_analysis_and_preview(self):
+        csv_bytes = b"customer_id,amount,is_active\n101,12.5,true\n102,,false\n"
+        upload = main.UploadFile(
+            filename="customers.csv",
+            file=io.BytesIO(csv_bytes),
+        )
+
+        with (
+            patch.object(main.dataset_store, "set_dataset"),
+            patch.object(
+                main,
+                "run_in_threadpool",
+                new_callable=AsyncMock,
+                return_value="https://example.supabase.co/report.pdf",
+            ),
+        ):
+            result = await main.upload(upload)
+
+        self.assertEqual(
+            result["column_types"],
+            {
+                "customer_id": "identifier",
+                "amount": "numeric",
+                "is_active": "boolean",
+            },
+        )
+        self.assertEqual(result["missing_values"]["amount"], 1)
+        self.assertEqual(result["missing_percentages"]["amount"], 50.0)
+        self.assertEqual(result["data_preview"][0]["amount"], 12.5)
+        self.assertEqual(result["missing_records_preview"][0]["row_number"], 2)
+
     async def test_persistence_errors_are_returned_to_the_client(self):
         upload = await self.make_upload()
         error = SupabasePersistenceError("Storage unavailable")
@@ -73,7 +104,7 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
             document_text="Annual report narrative.",
             page_count=2,
             table_count=1,
-            ocr_pages=[2],
+            ocr_pages=[],
             dataframe_source="tables",
         )
         analysis = {"rows": 2, "columns": 1}
@@ -91,18 +122,35 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
             result = await main.upload(upload)
 
         self.assertEqual(result["pdf_metadata"]["tables_found"], 1)
-        self.assertEqual(result["pdf_metadata"]["ocr_pages"], [2])
-        set_dataset.assert_called_once_with(
-            dataframe,
-            "report.pdf",
-            "Annual report narrative.",
+        self.assertEqual(result["pdf_metadata"]["ocr_pages"], [])
+        stored_dataframe, stored_filename, stored_context = (
+            set_dataset.call_args.args
         )
+        pd.testing.assert_frame_equal(stored_dataframe, dataframe)
+        self.assertEqual(stored_filename, "report.pdf")
+        self.assertEqual(stored_context, "Annual report narrative.")
         persist.assert_called_once_with(
             "report.pdf",
             b"%PDF-1.7",
             {**analysis, "pdf_metadata": result["pdf_metadata"]},
             content_type="application/pdf",
         )
+
+    async def test_invalid_pdf_tables_return_a_clear_client_error(self):
+        upload = main.UploadFile(
+            filename="report.pdf",
+            file=io.BytesIO(b"%PDF-1.7"),
+        )
+
+        with patch.object(
+            main,
+            "extract_pdf",
+            side_effect=PDFProcessingError("No usable tabular data was found."),
+        ):
+            response = await main.upload(upload)
+
+        self.assertEqual(response.status_code, 422)
+        self.assertIn("No usable tabular data", response.body.decode())
 
 
 if __name__ == "__main__":

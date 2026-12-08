@@ -4,21 +4,17 @@ from __future__ import annotations
 
 import io
 import logging
-import os
 import re
 from dataclasses import dataclass
 from typing import Any
 
 import pandas as pd
 import pdfplumber
-import pytesseract
 import pymupdf as fitz
-from PIL import Image
 
 logger = logging.getLogger(__name__)
 
 MAX_DOCUMENT_CONTEXT_CHARS = 20_000
-OCR_TIMEOUT_SECONDS = 15
 
 
 class PDFProcessingError(Exception):
@@ -66,17 +62,26 @@ def _table_to_dataframe(rows: list[list[Any]]) -> pd.DataFrame | None:
     if len(normalized_rows) < 2:
         return None
 
-    width = max(len(row) for row in normalized_rows)
+    width = len(normalized_rows[0])
     if width == 0:
         return None
 
-    headers = _unique_headers(normalized_rows[0] + [None] * (width - len(normalized_rows[0])))
+    raw_headers = normalized_rows[0]
+    if any(
+        any(value is not None for value in row[width:])
+        for row in normalized_rows[1:]
+    ):
+        raise PDFProcessingError(
+            "A PDF table contains rows with inconsistent column counts."
+        )
+
+    headers = _unique_headers(raw_headers)
     body = []
     for row in normalized_rows[1:]:
         padded_row = (row + [None] * width)[:width]
         if all(
-            (value or "").casefold() == header.casefold()
-            for value, header in zip(padded_row, headers)
+            (value or "").casefold() == (header or "").casefold()
+            for value, header in zip(padded_row, raw_headers)
         ):
             continue
         body.append(padded_row)
@@ -84,55 +89,11 @@ def _table_to_dataframe(rows: list[list[Any]]) -> pd.DataFrame | None:
     if dataframe.empty:
         return None
 
-    for column in dataframe.columns:
-        values = dataframe[column].astype("string").str.replace(",", "", regex=False)
-        numeric = pd.to_numeric(values, errors="coerce")
-        non_empty_count = int(values.notna().sum())
-        numeric_count = int(numeric.notna().sum())
-        if non_empty_count and numeric_count / non_empty_count >= 0.8:
-            dataframe[column] = numeric
-
     return dataframe
 
 
-def _ocr_page(page: fitz.Page, page_number: int) -> str:
-    command = os.getenv("TESSERACT_CMD", "").strip()
-    if command:
-        pytesseract.pytesseract.tesseract_cmd = command
-
-    try:
-        pytesseract.get_tesseract_version()
-    except pytesseract.TesseractNotFoundError as exc:
-        raise PDFProcessingError(
-            "This PDF needs OCR, but Tesseract is not installed or configured. "
-            "Install Tesseract or set TESSERACT_CMD on the backend.",
-            status_code=503,
-        ) from exc
-
-    try:
-        pixmap = page.get_pixmap(matrix=fitz.Matrix(2, 2), alpha=False)
-        image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
-        return pytesseract.image_to_string(
-            image,
-            lang="eng",
-            timeout=OCR_TIMEOUT_SECONDS,
-        ).strip()
-    except RuntimeError as exc:
-        logger.warning("OCR timed out on PDF page %d", page_number)
-        raise PDFProcessingError(
-            f"OCR timed out on page {page_number}. Try a smaller or clearer PDF."
-        ) from exc
-    except PDFProcessingError:
-        raise
-    except Exception as exc:
-        logger.exception("OCR failed on PDF page %d", page_number)
-        raise PDFProcessingError(
-            f"OCR could not process page {page_number}."
-        ) from exc
-
-
 def extract_pdf(pdf_bytes: bytes) -> PDFExtraction:
-    """Extract PDF text and tables, using OCR for image-based pages."""
+    """Extract searchable text and structurally consistent PDF tables."""
     try:
         document = fitz.open(stream=pdf_bytes, filetype="pdf")
     except Exception as exc:
@@ -145,15 +106,8 @@ def extract_pdf(pdf_bytes: bytes) -> PDFExtraction:
             raise PDFProcessingError("The PDF contains no pages.", 422)
 
         page_texts: list[str] = []
-        ocr_pages: list[int] = []
-        for page_index, page in enumerate(document):
-            page_number = page_index + 1
-            text = page.get_text("text").strip()
-            if len(text) < 80 and page.get_images(full=True):
-                ocr_text = _ocr_page(page, page_number)
-                text = "\n".join(part for part in (text, ocr_text) if part)
-                ocr_pages.append(page_number)
-            page_texts.append(text)
+        for page in document:
+            page_texts.append(page.get_text("text").strip())
     except PDFProcessingError:
         raise
     except Exception as exc:
@@ -173,29 +127,23 @@ def extract_pdf(pdf_bytes: bytes) -> PDFExtraction:
                     table_count += 1
                     key = tuple(str(column) for column in dataframe.columns)
                     tables_by_headers.setdefault(key, []).append(dataframe)
+    except PDFProcessingError:
+        raise
     except Exception as exc:
         logger.exception("PDF table extraction failed")
         raise PDFProcessingError("Tables could not be extracted from this PDF.") from exc
 
-    if tables_by_headers:
-        matching_tables = max(
-            tables_by_headers.values(),
-            key=lambda group: sum(len(table) for table in group),
+    if not tables_by_headers:
+        raise PDFProcessingError(
+            "No usable tabular data was found in this PDF. Upload a PDF with selectable table text."
         )
-        dataframe = pd.concat(matching_tables, ignore_index=True)
-        dataframe_source = "tables"
-    else:
-        text_rows = [
-            {"Page": page_number, "Text": text[:MAX_DOCUMENT_CONTEXT_CHARS]}
-            for page_number, text in enumerate(page_texts, start=1)
-            if text
-        ]
-        if not text_rows:
-            raise PDFProcessingError(
-                "No readable text or tables were found in this PDF."
-            )
-        dataframe = pd.DataFrame(text_rows)
-        dataframe_source = "page_text"
+    if len(tables_by_headers) > 1:
+        raise PDFProcessingError(
+            "This PDF contains tables with different column layouts. Upload a PDF with one consistent table structure."
+        )
+
+    matching_tables = next(iter(tables_by_headers.values()))
+    dataframe = pd.concat(matching_tables, ignore_index=True)
 
     document_text = "\n\n".join(
         f"Page {page_number}\n{text}"
@@ -214,6 +162,6 @@ def extract_pdf(pdf_bytes: bytes) -> PDFExtraction:
         document_text=document_text,
         page_count=len(page_texts),
         table_count=table_count,
-        ocr_pages=ocr_pages,
-        dataframe_source=dataframe_source,
+        ocr_pages=[],
+        dataframe_source="tables",
     )

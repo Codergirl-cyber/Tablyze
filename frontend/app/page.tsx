@@ -21,6 +21,12 @@ import { StaggerContainer } from "./components/AnimatedContainer";
 import ExportReportButton from "./components/ExportReportButton";
 import DataAgentSection from "./components/DataAgentSection";
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
 export default function Home() {
   const MAX_FILE_SIZE = 10 * 1024 * 1024;
   const [file, setFile] = useState<File | null>(null);
@@ -37,6 +43,7 @@ export default function Home() {
   const dashboardRef = useRef<HTMLDivElement | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [uploadSession, setUploadSession] = useState(0);
+  const [showMissingRecords, setShowMissingRecords] = useState(false);
 
   const formatFileLabel = (file: File) => `${file.name} • ${(file.size / 1024).toFixed(1)} KB`;
   const isSupportedFile = (candidate: File | null) => {
@@ -49,7 +56,7 @@ export default function Home() {
     );
   };
 
-  const selectFile = (selected: File | null) => {
+  const selectFile = useCallback((selected: File | null) => {
     if (!selected) {
       setFile(null);
       setSelectedFileName(null);
@@ -60,6 +67,7 @@ export default function Home() {
       setUploadError("Please choose a valid CSV or PDF file.");
       setFile(null);
       setSelectedFileName(null);
+      setResult(null);
       return;
     }
 
@@ -67,14 +75,16 @@ export default function Home() {
       setUploadError("Files must be 10 MB or smaller.");
       setFile(null);
       setSelectedFileName(null);
+      setResult(null);
       return;
     }
 
     setUploadError(null);
+    setShowMissingRecords(false);
     setFile(selected);
     setSelectedFileName(formatFileLabel(selected));
     setResult(null);
-  };
+  }, [MAX_FILE_SIZE]);
 
   const handleInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     selectFile(event.target.files?.[0] ?? null);
@@ -108,13 +118,16 @@ export default function Home() {
     if (processingRef.current) return;
     try {
       const res = await fetch("/sample.csv");
+      if (!res.ok) {
+        throw new Error("Sample CSV request failed.");
+      }
       const blob = await res.blob();
       const sampleFile = new File([blob], "sample.csv", { type: "text/csv" });
       selectFile(sampleFile);
     } catch {
       setUploadError("Could not load the sample CSV. Please try uploading a file manually.");
     }
-  }, []);
+  }, [selectFile]);
 
   // Stage progression based on elapsed time
   useEffect(() => {
@@ -190,6 +203,7 @@ export default function Home() {
         uploadFailed = true;
       } else {
         setResult(data);
+        setShowMissingRecords(false);
         setUploadSession((session) => session + 1);
         uploadSucceeded = true;
       }
@@ -219,91 +233,115 @@ export default function Home() {
 
     const rows = typeof result.rows === "number" ? result.rows : undefined;
     const columns = typeof result.columns === "number" ? result.columns : undefined;
-
-    const duplicateRows = typeof result.duplicate_rows === "number"
-      ? result.duplicate_rows
-      : (() => {
-      const maybeRowsData = (result as Record<string, unknown>).rows_data;
-      const rowObjects = Array.isArray(maybeRowsData) ? (maybeRowsData as unknown[]) : null;
-
-      if (!rowObjects || !rowObjects.length) return 0;
-
-      const normalized = rowObjects.map((r) => {
-        if (r && typeof r === "object") {
-          // stable stringify by sorting keys
-          const obj = r as Record<string, unknown>;
-          const keys = Object.keys(obj).sort();
-          const sorted: Record<string, unknown> = {};
-          for (const k of keys) sorted[k] = obj[k];
-          return JSON.stringify(sorted);
-        }
-        return JSON.stringify(r);
-      });
-
-      const counts = new Map<string, number>();
-      for (const s of normalized) counts.set(s, (counts.get(s) ?? 0) + 1);
-
-      let duplicates = 0;
-      for (const [, c] of counts) {
-        if (c > 1) duplicates += c - 1;
-      }
-      return duplicates;
-      })();
+    const duplicateRows =
+      typeof result.duplicate_rows === "number" ? result.duplicate_rows : 0;
     const columnNames: string[] = Array.isArray(result.column_names)
       ? result.column_names
       : [];
-
-    const dtypes: Record<string, string> =
-      (result.dtypes as Record<string, string> | undefined) || {};
-    const numericColumns = columnNames.filter(
-      (c) =>
-        String(dtypes[c] ?? "")
-          .toLowerCase()
-          .includes("int") ||
-        String(dtypes[c] ?? "")
-          .toLowerCase()
-          .includes("float") ||
-        String(dtypes[c] ?? "")
-          .toLowerCase()
-          .includes("number")
+    const dtypes = asRecord(result.dtypes) || {};
+    const explicitColumnTypes = asRecord(result.column_types);
+    const columnTypes: Record<string, string> = explicitColumnTypes
+      ? Object.fromEntries(
+          Object.entries(explicitColumnTypes).map(([column, type]) => [
+            column,
+            String(type),
+          ])
+        )
+      : Object.fromEntries(
+          columnNames.map((column) => {
+            const dtype = String(dtypes[column] ?? "").toLowerCase();
+            const type = dtype.includes("bool")
+              ? "boolean"
+              : dtype.includes("datetime") || dtype.includes("date")
+                ? "date"
+                : /int|float|number/.test(dtype)
+                  ? "numeric"
+                  : "categorical";
+            return [column, type];
+          })
+        );
+    const numericColumns = Object.values(columnTypes).filter(
+      (type) => type === "numeric"
     ).length;
 
-    const missingValues: Record<string, number> =
-      (result.missing_values as Record<string, number> | undefined) || {};
-    const missingTotal = Object.values(missingValues).reduce(
+    const missingValues = asRecord(result.missing_values) || {};
+    const missingTotal = Object.values(missingValues).reduce<number>(
       (acc, v) => acc + (Number(v) || 0),
       0
     );
+    const missingPercentages = asRecord(result.missing_percentages) || {};
+    const missingValuesEntries = Object.entries(missingValues).map(
+      ([column, count]) => {
+        const missing = Number(count) || 0;
+        const suppliedPercentage = missingPercentages[column];
+        const percentage =
+          typeof suppliedPercentage === "number"
+            ? suppliedPercentage
+            : rows
+              ? (missing / rows) * 100
+              : null;
+        return { column, missing, percentage };
+      }
+    );
 
-    const numericSummary = result.numeric_summary || {};
-
-    const summaryRows: Array<Record<string, unknown>> = Object.entries(numericSummary).map(
-      ([col, stats]) => {
-        const s = stats as Record<string, unknown>;
+    const numericSummary = asRecord(result.numeric_summary) || {};
+    const numericSummaryRows = Object.entries(numericSummary).map(
+      ([column, stats]) => {
+        const summary = asRecord(stats) || {};
         return {
-          Column: col,
-          Count: s?.count ?? null,
-          Mean: s?.mean ?? null,
-          Std: s?.std ?? null,
-          Min: s?.min ?? null,
-          "25%": s?.["25%"] ?? null,
-          "50%": s?.["50%"] ?? null,
-          "75%": s?.["75%"] ?? null,
-          Max: s?.max ?? null,
+          Column: column,
+          Count: summary.count ?? null,
+          Mean: summary.mean ?? null,
+          "Std. Dev.": summary.std ?? null,
+          Minimum: summary.min ?? null,
+          "25th Percentile": summary["25%"] ?? null,
+          Median: summary["50%"] ?? null,
+          "75th Percentile": summary["75%"] ?? null,
+          Maximum: summary.max ?? null,
         };
       }
     );
 
-    const missingValuesEntries = Object.entries(missingValues).map(([k, v]) => ({
-      column: k,
-      missing: v,
-    }));
-    const dataTypesEntries = Object.entries(dtypes).map(([k, v]) => ({
-      column: k,
-      dtype: v,
-    }));
-
-    const summaryRowsForTable = summaryRows as Array<Record<string, React.ReactNode>>;
+    const categoricalSummary = asRecord(result.categorical_summary) || {};
+    const categoricalSummaryRows = Object.entries(categoricalSummary).map(
+      ([column, stats]) => {
+        const summary = asRecord(stats) || {};
+        const type = columnTypes[column] ?? "categorical";
+        return {
+          Column: column,
+          Type: type.charAt(0).toUpperCase() + type.slice(1),
+          Count: summary.count ?? null,
+          Unique: summary.unique ?? null,
+          "Most Frequent": summary.most_frequent ?? null,
+          Frequency: summary.frequency ?? null,
+          ...(type === "date"
+            ? {
+                Earliest: summary.min ?? null,
+                Latest: summary.max ?? null,
+              }
+            : {}),
+        };
+      }
+    );
+    const dataPreview = Array.isArray(result.data_preview)
+      ? result.data_preview.filter((row): row is Record<string, unknown> =>
+          asRecord(row) !== null
+        )
+      : [];
+    const missingRecords = Array.isArray(result.missing_records_preview)
+      ? result.missing_records_preview.flatMap((entry) => {
+          const record = asRecord(entry);
+          const values = asRecord(record?.values);
+          if (!record || !values) return [];
+          return [{ "Record #": record.row_number ?? "", ...values }];
+        })
+      : [];
+    const missingRecordsCount =
+      typeof result.missing_records_count === "number"
+        ? result.missing_records_count
+        : 0;
+    const missingRecordsTruncated =
+      result.missing_records_preview_truncated === true;
     const pdfMetadata =
       result.pdf_metadata && typeof result.pdf_metadata === "object"
         ? (result.pdf_metadata as Record<string, unknown>)
@@ -312,12 +350,18 @@ export default function Home() {
     return {
       rows,
       columns,
+      columnTypes,
       numericColumns,
       missingTotal,
       duplicateRows,
-      summaryRows: summaryRowsForTable,
+      numericSummaryRows,
+      categoricalSummaryRows,
       missingValuesEntries,
-      dataTypesEntries,
+      dataPreview,
+      dataPreviewTruncated: result.data_preview_truncated === true,
+      missingRecords,
+      missingRecordsCount,
+      missingRecordsTruncated,
       correlationMatrix: result.correlation_matrix || {},
       categoricalTopFrequencies: result.categorical_top_frequencies || {},
       pdfMetadata,
@@ -329,6 +373,11 @@ export default function Home() {
     (derived?.error
       ? `Something went wrong while analyzing your dataset: ${derived.error}`
       : null);
+  const missingRecordRows = derived?.missingRecords ?? [];
+  const missingRecordCount = derived?.missingRecordsCount ?? 0;
+  const missingRecordPreviewTruncated =
+    derived?.missingRecordsTruncated ?? false;
+  const categoricalSummaryRows = derived?.categoricalSummaryRows ?? [];
   return (
     <main className="min-h-screen bg-gray-50 text-black p-4 sm:p-6">
       <div className="w-full max-w-5xl mx-auto">
@@ -380,7 +429,7 @@ export default function Home() {
                       </span>
                     </span>
                     <span className="text-sm text-gray-500">
-                      CSV and PDF files are accepted — up to 10 MB
+                      CSV or selectable-table PDFs, up to 10 MB. Scanned or text-only PDFs aren’t supported.
                     </span>
                     <span className={`mt-3 inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition-all duration-200 ${
                       selectedFileName
@@ -613,21 +662,28 @@ export default function Home() {
                   {derived?.pdfMetadata ? (
                     <div className="mt-4 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-600">
                       PDF analyzed: {String(derived.pdfMetadata.pages ?? 0)} pages,{" "}
-                      {String(derived.pdfMetadata.tables_found ?? 0)} tables detected
-                      {Array.isArray(derived.pdfMetadata.ocr_pages) &&
-                      derived.pdfMetadata.ocr_pages.length > 0
-                        ? `, OCR used on ${derived.pdfMetadata.ocr_pages.length} pages`
-                        : ""}
-                      .
+                      {String(derived.pdfMetadata.tables_found ?? 0)} compatible tables analyzed.
+                    </div>
+                  ) : null}
+
+                  {derived?.pdfMetadata ? (
+                    <div className="mt-4">
+                      <SectionCard
+                        title="Extracted table preview"
+                        subtitle={`First ${derived.dataPreview.length} records extracted from the PDF${
+                          derived.dataPreviewTruncated ? " (preview only)" : ""
+                        }`}
+                      >
+                        <KeyValueTable rows={derived.dataPreview} />
+                      </SectionCard>
                     </div>
                   ) : null}
 
                   <div className="mt-6 grid grid-cols-1 lg:grid-cols-3 gap-4">
                     <div className="lg:col-span-2" data-export-section="missing-values">
-                      <SectionCard title="Missing Values" subtitle="Missing counts per column">
+                      <SectionCard title="Missing Values" subtitle="Missing count and percentage for every column">
                         <div className="text-sm text-gray-600">
-                          <span className="font-mono text-gray-900">missing_values</span> missing
-                          counts per column.
+                          Blank cells and null values are counted consistently.
                         </div>
                         <div className="mt-3">
                           <MissingValuesBarChart
@@ -638,22 +694,54 @@ export default function Home() {
                         </div>
                         <div className="mt-3">
                           <KeyValueTable
-                            rows={(derived?.missingValuesEntries || [])
-                              .slice(0, 10)
-                              .map((r) => ({ Column: r.column, Missing: r.missing }))}
+                            rows={(derived?.missingValuesEntries || []).map((entry) => ({
+                              Column: entry.column,
+                              Missing: entry.missing,
+                              "Missing (%)":
+                                entry.percentage === null
+                                  ? "—"
+                                  : `${entry.percentage.toFixed(2)}%`,
+                            }))}
                           />
                         </div>
+                        {missingRecordCount > 0 ? (
+                          <div className="mt-4">
+                            <button
+                              type="button"
+                              className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
+                              onClick={() =>
+                                setShowMissingRecords((showing) => !showing)
+                              }
+                              aria-expanded={showMissingRecords}
+                            >
+                              {showMissingRecords ? "Hide" : "Inspect"} records with missing values
+                              {" "}({missingRecordCount})
+                            </button>
+                            {derived && showMissingRecords ? (
+                              <div className="mt-3">
+                                <p className="mb-2 text-xs text-gray-500">
+                                  Showing {missingRecordRows.length} of{" "}
+                                  {missingRecordCount} records.
+                                  {missingRecordPreviewTruncated
+                                    ? " The preview is limited to the first 25 records."
+                                    : ""}
+                                </p>
+                                <KeyValueTable rows={missingRecordRows} />
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </SectionCard>
                     </div>
 
                     <div data-export-section="data-types">
-                      <SectionCard title="Data Types" subtitle="Data type distribution (grouped by dtype)">
+                      <SectionCard title="Data Types" subtitle="Columns grouped by how their values should be analyzed">
                         <div className="mt-1 text-sm text-gray-600">
-                          Distribution of column counts grouped by data type.
+                          Numeric, categorical, date, boolean, and identifier columns.
                         </div>
                         <div className="mt-3">
                           <DataTypesPieChart
-                            dtypes={(result?.dtypes as Record<string, string> | undefined) || {}}
+                            columnTypes={derived?.columnTypes || {}}
                           />
                         </div>
                       </SectionCard>
@@ -665,20 +753,36 @@ export default function Home() {
                       <SectionCard title="Correlation Heatmap" subtitle="Correlation matrix for numeric columns">
                         <CorrelationHeatmap
                           correlationMatrix={
-                            (derived?.correlationMatrix as Record<string, Record<string, number>>)
+                            (derived?.correlationMatrix as Record<string, Record<string, number | null>>)
                           }
                         />
                       </SectionCard>
                     </div>
 
                     <div data-export-section="summary-stats">
-                      <SectionCard title="Summary Statistics" subtitle="Numeric columns summary">
-                        <div className="text-sm text-gray-600">
-                          Table derived from <span className="font-mono text-gray-900">numeric_summary</span>.
+                      <SectionCard title="Summary Statistics" subtitle="Statistics appropriate to each column type">
+                        <div>
+                          <h3 className="text-sm font-semibold text-gray-800">
+                            Numerical columns
+                          </h3>
+                          <div className="mt-2">
+                            <KeyValueTable
+                              rows={derived?.numericSummaryRows || []}
+                            />
+                          </div>
                         </div>
-                        <div className="mt-3">
-                          <KeyValueTable rows={derived?.summaryRows || []} />
-                        </div>
+                        {categoricalSummaryRows.length ? (
+                          <div className="mt-5">
+                            <h3 className="text-sm font-semibold text-gray-800">
+                              Categorical, date, boolean, and identifier columns
+                            </h3>
+                            <div className="mt-2">
+                              <KeyValueTable
+                                rows={categoricalSummaryRows}
+                              />
+                            </div>
+                          </div>
+                        ) : null}
                       </SectionCard>
                     </div>
                   </div>

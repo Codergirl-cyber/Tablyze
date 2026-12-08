@@ -4,7 +4,7 @@ import React, { useMemo } from "react";
 import { motion } from "framer-motion";
 import { fadeIn } from "./AnimatedContainer";
 
-type CorrelationMatrix = Record<string, Record<string, number>>;
+type CorrelationMatrix = Record<string, Record<string, number | null>>;
 
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
@@ -85,7 +85,7 @@ export default function CorrelationHeatmap({
     const matrix: Array<Array<number | null>> = orderedRowsLocal.map((r) => {
       const rowObj = correlationMatrix?.[r] || {};
       return ordered.map((c) => {
-        const v = (rowObj as Record<string, number | undefined>)?.[c];
+      const v = rowObj[c];
         return typeof v === "number" && Number.isFinite(v) ? v : null;
       });
     });
@@ -102,7 +102,7 @@ export default function CorrelationHeatmap({
   if (!correlationMatrix || numericColsCount < 2 || orderedRows.length < 2) {
     return (
       <div className="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm text-gray-500 text-center">
-        Not enough numeric columns to compute a correlation heatmap.
+        No reliable correlations are available. At least two varying numeric columns with three overlapping values are required.
       </div>
     );
   }

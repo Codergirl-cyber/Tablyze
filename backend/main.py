@@ -20,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 import pandas as pd
 from pydantic import BaseModel, Field
 from cache import RedisCache
-from analysis import analyze_dataframe
+from analysis import analyze_dataframe, normalize_missing_values
 from persistence import (
     SupabaseConfigurationError,
     SupabasePersistenceError,
@@ -149,7 +149,7 @@ async def upload(file: UploadFile = File(...)):
             if cached is not None:
                 logger.info("Cache HIT — returning cached analysis")
                 dataset_store.set_dataset(
-                    pd.read_csv(io.BytesIO(file_bytes)),
+                    normalize_missing_values(pd.read_csv(io.BytesIO(file_bytes))),
                     file.filename,
                 )
                 report_url = await run_in_threadpool(
@@ -195,12 +195,15 @@ async def upload(file: UploadFile = File(...)):
                     status_code=422,
                 )
 
-        result = analyze_dataframe(df)
+        normalized_dataframe = normalize_missing_values(df)
+        result = analyze_dataframe(normalized_dataframe)
         if pdf_metadata is not None:
             result["pdf_metadata"] = pdf_metadata
-            dataset_store.set_dataset(df, file.filename, document_context)
+            dataset_store.set_dataset(
+                normalized_dataframe, file.filename, document_context
+            )
         else:
-            dataset_store.set_dataset(df, file.filename)
+            dataset_store.set_dataset(normalized_dataframe, file.filename)
 
         # ------------------------------------------------------------------
         # Store the analysis result in the cache for future requests

@@ -22,57 +22,66 @@ export default function MissingValuesBarChart({
 }: {
   missingValues: Record<string, number>;
 }) {
-  const data: MissingValuesDatum[] = useMemo(() => {
-    const entries = Object.entries(missingValues || {}).map(([column, missing]) => ({
-      column,
-      missing: Number(missing) || 0,
-    }));
+  const data: MissingValuesDatum[] = useMemo(
+    () =>
+      Object.entries(missingValues || {})
+        .map(([column, missing]) => ({
+          column,
+          missing: Number(missing) || 0,
+        }))
+        .sort(
+          (a, b) =>
+            b.missing - a.missing || a.column.localeCompare(b.column)
+        ),
+    [missingValues]
+  );
 
-    entries.sort((a, b) => a.column.localeCompare(b.column));
-    return entries;
-  }, [missingValues]);
-
-  const hasAny = data.some((d) => d.missing > 0);
+  const hasAny = data.some((datum) => datum.missing > 0);
 
   if (!data.length || !hasAny) {
     return (
-      <div className="w-full h-[220px] sm:h-[320px] flex items-center justify-center rounded-lg border border-gray-200 bg-gray-50 px-4 text-sm text-gray-500">
+      <div className="flex h-[220px] w-full items-center justify-center rounded-lg border border-gray-200 bg-gray-50 px-4 text-center text-sm text-gray-500">
         No missing values found.
       </div>
     );
   }
 
+  const chartHeight = Math.max(220, Math.min(data.length * 30 + 32, 440));
+
   return (
     <motion.div
-      className="w-full h-[220px] sm:h-[320px]"
+      className="max-h-[440px] w-full overflow-y-auto"
       variants={fadeIn}
       initial="hidden"
       animate="visible"
+      aria-label="Missing values by column"
     >
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 10, right: 16, left: 0, bottom: 40 }}>
-          <XAxis
+      <ResponsiveContainer width="100%" height={chartHeight}>
+        <BarChart
+          data={data}
+          layout="vertical"
+          margin={{ top: 8, right: 16, left: 8, bottom: 8 }}
+        >
+          <XAxis type="number" allowDecimals={false} />
+          <YAxis
+            type="category"
             dataKey="column"
+            width={128}
             interval={0}
-            angle={-35}
-            textAnchor="end"
-            height={80}
+            tickLine={false}
+            axisLine={false}
+            tick={{ fontSize: 11 }}
+            tickFormatter={(value: string) =>
+              value.length > 18 ? `${value.slice(0, 17)}…` : value
+            }
           />
-          <YAxis allowDecimals={false} />
           <Tooltip
             formatter={(value: unknown) => [`${value}`, "Missing"]}
             labelFormatter={(label: unknown) => String(label)}
           />
-          <Bar dataKey="missing" name="Missing" fill="#111827" />
+          <Bar dataKey="missing" name="Missing" fill="#111827" barSize={14} />
         </BarChart>
       </ResponsiveContainer>
     </motion.div>
   );
 }
-
-
-
-
-
-
-
