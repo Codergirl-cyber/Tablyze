@@ -9,7 +9,20 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-MISSING_TEXT_VALUES = {"", "nan", "null"}
+MISSING_TEXT_VALUES = {
+    "",
+    "nan",
+    "na",
+    "n/a",
+    "null",
+    "none",
+    "nil",
+    "missing",
+    "not available",
+    "-",
+    "--",
+}
+INFINITE_TEXT_VALUES = {"inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"}
 PREVIEW_ROW_LIMIT = 10
 MISSING_RECORD_PREVIEW_LIMIT = 25
 CORRELATION_MIN_PERIODS = 3
@@ -119,6 +132,8 @@ def normalize_missing_values(dataframe: pd.DataFrame) -> pd.DataFrame:
     normalized = dataframe.copy()
     for column in normalized.columns:
         series = normalized[column]
+        if pd.api.types.is_numeric_dtype(series.dtype):
+            normalized[column] = series.replace([np.inf, -np.inf], np.nan)
         if (
             pd.api.types.is_object_dtype(series.dtype)
             or pd.api.types.is_string_dtype(series.dtype)
@@ -126,7 +141,9 @@ def normalize_missing_values(dataframe: pd.DataFrame) -> pd.DataFrame:
         ):
             text = series.astype("string").str.strip()
             missing_mask = (
-                text.str.casefold().isin(MISSING_TEXT_VALUES).fillna(False)
+                text.str.casefold()
+                .isin(MISSING_TEXT_VALUES | INFINITE_TEXT_VALUES)
+                .fillna(False)
             )
             normalized[column] = series.mask(missing_mask, pd.NA)
     return normalized
@@ -160,10 +177,19 @@ def _is_categorical_name(column: Any) -> bool:
 
 def _parse_numeric_text(series: pd.Series) -> pd.Series:
     text = series.astype("string").str.strip()
-    grouped_numbers = text.str.match(
-        r"^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$", na=False
-    )
-    text = text.where(~grouped_numbers, text.str.replace(",", "", regex=False))
+
+    # Remove recognized presentation formatting, but do not guess at arbitrary
+    # strings: a value that is not numeric after this step remains invalid.
+    text = text.str.replace(r"^\((.*)\)$", r"-\1", regex=True)
+    text = text.str.replace(r"[,$£€¥]", "", regex=True)
+    text = text.str.replace(r"\s+", "", regex=True)
+    text = text.str.replace(",", "", regex=False)
+
+    percentages = text.str.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)%", na=False)
+    text = text.str.replace(r"%$", "", regex=True).where(~percentages, text)
+    text = text.mask(percentages, pd.to_numeric(text.str.replace("%", "", regex=False), errors="coerce") / 100)
+
+    text = text.replace({None: pd.NA})
     return pd.to_numeric(text, errors="coerce")
 
 
@@ -280,11 +306,19 @@ def _numeric_statistics(
         lower_bound = to_jsonable(lower_bound_value)
         upper_bound = to_jsonable(upper_bound_value)
 
+    mode_values = values.mode(dropna=True)
+    mode_value = mode_values.iloc[0] if not mode_values.empty else None
     statistics = {
         "count": count,
         "mean": to_jsonable(values.mean()) if count else None,
-        "std": to_jsonable(values.std()) if count else None,
+        "std": (
+            0.0
+            if count == 1
+            else to_jsonable(values.std()) if count else None
+        ),
         "min": to_jsonable(values.min()) if count else None,
+        "median": quantile(0.50),
+        "mode": to_jsonable(mode_value),
         "25%": q1,
         "50%": quantile(0.50),
         "75%": q3,
@@ -330,6 +364,11 @@ def _records(dataframe: pd.DataFrame) -> list[dict[str, Any]]:
 
 def analyze_dataframe(dataframe: pd.DataFrame) -> dict[str, Any]:
     """Run the full Tablyze analysis pipeline on a DataFrame."""
+    if not isinstance(dataframe, pd.DataFrame):
+        raise TypeError("Analysis input must be a Pandas DataFrame.")
+    if dataframe.columns.duplicated().any():
+        raise ValueError("Column names must be unique before analysis.")
+
     normalized = normalize_missing_values(dataframe)
     prepared = normalized.copy()
     column_types: dict[str, str] = {}
@@ -425,8 +464,8 @@ def analyze_dataframe(dataframe: pd.DataFrame) -> dict[str, Any]:
         "columns": normalized.shape[1],
         "column_names": [str(column) for column in normalized.columns],
         "dtypes": {
-            str(column): str(normalized[column].dtype)
-            for column in normalized.columns
+            str(column): str(prepared[column].dtype)
+            for column in prepared.columns
         },
         "column_types": column_types,
         "duplicate_rows": int(prepared.duplicated().sum()),
