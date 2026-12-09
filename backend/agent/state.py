@@ -13,6 +13,7 @@ class StoredDataset:
     filename: str
     dataframe: pd.DataFrame
     document_context: str | None = None
+    column_types: dict[str, str] | None = None
 
 
 class DatasetStore:
@@ -25,12 +26,14 @@ class DatasetStore:
         dataframe: pd.DataFrame,
         filename: str,
         document_context: str | None = None,
+        column_types: dict[str, str] | None = None,
     ) -> None:
         with self._lock:
             self._current = StoredDataset(
                 filename=filename or "upload.csv",
                 dataframe=dataframe.copy(),
                 document_context=document_context,
+                column_types=column_types.copy() if column_types else None,
             )
 
     def get_dataset(self) -> StoredDataset | None:
@@ -41,6 +44,11 @@ class DatasetStore:
                 filename=self._current.filename,
                 dataframe=self._current.dataframe.copy(),
                 document_context=self._current.document_context,
+                column_types=(
+                    self._current.column_types.copy()
+                    if self._current.column_types
+                    else None
+                ),
             )
 
     def has_dataset(self) -> bool:
