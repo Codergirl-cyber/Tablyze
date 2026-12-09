@@ -5,6 +5,8 @@ import math
 import sys
 import logging
 from pathlib import Path
+from typing import Any
+from urllib.parse import quote
 
 # Ensure the backend directory is in sys.path for serverless and nested imports
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -16,7 +18,7 @@ from dotenv import load_dotenv
 load_dotenv(dotenv_path=BACKEND_DIR / ".env", override=False)
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 import pandas as pd
@@ -29,13 +31,14 @@ from analysis import (
     normalize_missing_values,
     to_jsonable,
 )
+from cleaning import cleaning_statistics, preview_cleaning
 from persistence import (
     SupabaseConfigurationError,
     SupabasePersistenceError,
     persist_dataset_analysis,
 )
 from agent.agent import AgentError, investigate
-from agent.state import dataset_store
+from agent.state import DatasetRevisionConflict, dataset_store
 from pdf_processing import PDFProcessingError, extract_pdf
 
 # Configure structured logging
@@ -84,6 +87,15 @@ app.add_middleware(
 
 class InvestigateRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=4000)
+
+
+class CleaningOperationRequest(BaseModel):
+    revision: int = Field(..., ge=0)
+    operation: dict[str, Any]
+
+
+class CleaningHistoryRequest(BaseModel):
+    revision: int = Field(..., ge=0)
 
 
 @app.get("/")
@@ -311,7 +323,7 @@ def explore_dataset(
     filters: str | None = None,
     filter_columns: str | None = None,
 ):
-    stored = dataset_store.get_dataset()
+    stored = dataset_store.get_cleaning_state()
     if stored is None:
         raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
     if page < 1:
@@ -369,9 +381,12 @@ def explore_dataset(
         if operator not in allowed_operators:
             raise HTTPException(status_code=400, detail="Filter operator is not valid for this column.")
         if column not in prepared_columns:
-            _, prepared_columns[column] = _classify_column(
-                dataframe[column], column
-            )
+            if column_types[column] in {"numeric", "date"}:
+                _, prepared_columns[column] = _classify_column(
+                    dataframe[column], column
+                )
+            else:
+                prepared_columns[column] = dataframe[column]
         series = prepared_columns[column]
 
         if column_type == "numeric":
@@ -412,9 +427,12 @@ def explore_dataset(
 
     if sort_by is not None:
         if sort_by not in prepared_columns:
-            _, prepared_columns[sort_by] = _classify_column(
-                dataframe[sort_by], sort_by
-            )
+            if column_types[sort_by] in {"numeric", "date"}:
+                _, prepared_columns[sort_by] = _classify_column(
+                    dataframe[sort_by], sort_by
+                )
+            else:
+                prepared_columns[sort_by] = dataframe[sort_by]
         sort_values = prepared_columns[sort_by].loc[filtered.index]
         if column_types[sort_by] in {"text", "categorical"}:
             sort_values = sort_values.astype("string").str.casefold()
@@ -454,6 +472,151 @@ def explore_dataset(
         "categorical_options": categorical_options,
         "categorical_options_truncated": truncated_options,
     }
+
+
+def _cleaning_status(state) -> dict[str, Any]:
+    return {
+        **cleaning_statistics(state.dataframe, state.column_types),
+        "original_records": len(state.original_dataframe),
+        "is_cleaned": bool(state.history),
+        "history": state.history,
+        "revision": state.revision,
+    }
+
+
+@app.get("/dataset/cleaning")
+def get_cleaning_status():
+    state = dataset_store.get_cleaning_state()
+    if state is None:
+        raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
+    return _cleaning_status(state)
+
+
+@app.post("/dataset/cleaning/preview")
+def preview_dataset_cleaning(body: CleaningOperationRequest):
+    state = dataset_store.get_cleaning_state()
+    if state is None:
+        raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
+    if body.revision != state.revision:
+        raise HTTPException(status_code=409, detail="The dataset changed. Refresh and preview again.")
+    try:
+        preview = preview_cleaning(
+            state.dataframe,
+            body.operation,
+            state.column_types,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "valid": preview["valid"],
+        "changed": preview["changed"],
+        "affected_rows": preview["affected_rows"],
+        "summary": preview["summary"],
+        "details": preview["details"],
+        "preview_before": preview["preview_before"],
+        "preview_after": preview["preview_after"],
+        "invalid_values": preview["invalid_values"],
+        "revision": state.revision,
+    }
+
+
+@app.post("/dataset/cleaning/apply")
+def apply_dataset_cleaning(body: CleaningOperationRequest):
+    state = dataset_store.get_cleaning_state()
+    if state is None:
+        raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
+    if body.revision != state.revision:
+        raise HTTPException(status_code=409, detail="The dataset changed. Refresh and preview again.")
+    try:
+        preview = preview_cleaning(
+            state.dataframe,
+            body.operation,
+            state.column_types,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not preview["valid"]:
+        raise HTTPException(
+            status_code=422,
+            detail=preview["summary"],
+        )
+    if not preview["changed"]:
+        raise HTTPException(status_code=400, detail="This operation would not change the dataset.")
+
+    history_entry = {
+        "description": preview["summary"],
+        "affected_rows": preview["affected_rows"],
+        "details": preview["details"],
+    }
+    next_column_types = (
+        state.column_types.copy()
+        if state.column_types
+        else cleaning_statistics(state.dataframe)["column_types"]
+    )
+    if body.operation["kind"] == "convert_type":
+        target_type = body.operation["target_type"]
+        next_column_types[str(body.operation["column"])] = {
+            "number": "numeric",
+            "text": "text",
+            "date": "date",
+            "boolean": "boolean",
+        }[target_type]
+    elif body.operation["kind"] == "clean_text":
+        for column in body.operation["columns"]:
+            next_column_types[column] = "text"
+    try:
+        dataset_store.commit_cleaning(
+            preview["dataframe"],
+            history_entry,
+            body.revision,
+            next_column_types,
+        )
+    except DatasetRevisionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    updated = dataset_store.get_cleaning_state()
+    return {"message": "Cleaning operation applied.", "status": _cleaning_status(updated)}
+
+
+@app.post("/dataset/cleaning/undo")
+def undo_dataset_cleaning(body: CleaningHistoryRequest):
+    try:
+        dataset_store.undo_cleaning(body.revision)
+    except DatasetRevisionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    updated = dataset_store.get_cleaning_state()
+    return {"message": "Last cleaning operation undone.", "status": _cleaning_status(updated)}
+
+
+@app.post("/dataset/cleaning/reset")
+def reset_dataset_cleaning(body: CleaningHistoryRequest):
+    try:
+        dataset_store.reset_cleaning(body.revision)
+    except DatasetRevisionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    updated = dataset_store.get_cleaning_state()
+    return {"message": "Dataset reset to the original upload.", "status": _cleaning_status(updated)}
+
+
+@app.get("/dataset/cleaning/export")
+def export_cleaned_dataset():
+    state = dataset_store.get_cleaning_state()
+    if state is None:
+        raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
+    content = state.dataframe.to_csv(index=False)
+    filename = f"{Path(state.filename).stem}_cleaned.csv"
+    return StreamingResponse(
+        iter([content]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"
+        },
+    )
 
 
 @app.post("/api/agent/investigate")

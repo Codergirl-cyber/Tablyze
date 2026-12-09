@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import DataCleaningPanel, { type CleaningStatus } from "./DataCleaningPanel";
 
 type DataRow = Record<string, unknown>;
 type ColumnType = "numeric" | "date" | "categorical" | "text";
@@ -65,6 +66,11 @@ export default function DataExplorer({
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [requestVersion, setRequestVersion] = useState(0);
+  const [cleaningStatus, setCleaningStatus] = useState<CleaningStatus | null>(null);
+  const refreshAfterCleaning = useCallback(
+    () => setRequestVersion((version) => version + 1),
+    []
+  );
 
   const columns = response?.column_names ?? initialColumns;
   const activeFilters = useMemo(
@@ -203,7 +209,14 @@ export default function DataExplorer({
       <div className="border-b border-gray-100 px-4 py-4 sm:px-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-base font-semibold text-gray-900">Data explorer</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold text-gray-900">Data explorer</h2>
+              {cleaningStatus ? (
+                <span className="rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-medium text-gray-600">
+                  {cleaningStatus.is_cleaned ? "Cleaned working copy" : "Original upload"}
+                </span>
+              ) : null}
+            </div>
             <p className="mt-0.5 text-sm text-gray-500">
               Search, filter, sort, and inspect extracted records.
             </p>
@@ -527,6 +540,15 @@ export default function DataExplorer({
             Next
           </button>
         </div>
+      </div>
+
+      <div className="px-4 pb-4 sm:px-5">
+        <DataCleaningPanel
+          key={datasetVersion}
+          datasetVersion={datasetVersion}
+          onDatasetChanged={refreshAfterCleaning}
+          onStatusChange={setCleaningStatus}
+        />
       </div>
     </section>
   );
