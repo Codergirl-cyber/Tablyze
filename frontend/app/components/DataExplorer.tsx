@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import DataCleaningPanel, { type CleaningStatus } from "./DataCleaningPanel";
+import AdvancedAnalytics from "./AdvancedAnalytics";
 
 type DataRow = Record<string, unknown>;
 type ColumnType = "numeric" | "date" | "categorical" | "text";
@@ -205,6 +206,7 @@ export default function DataExplorer({
   const lastRecord = Math.min(page * pageSize, response?.matching_records ?? 0);
 
   return (
+    <>
     <section className="mt-6 overflow-hidden rounded-xl border border-gray-200 bg-white">
       <div className="border-b border-gray-100 px-4 py-4 sm:px-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -551,5 +553,14 @@ export default function DataExplorer({
         />
       </div>
     </section>
+    {response && !error ? (
+      <AdvancedAnalytics
+        key={datasetVersion}
+        datasetVersion={datasetVersion}
+        dataRevision={requestVersion}
+        columnTypes={columnTypes}
+      />
+    ) : null}
+    </>
   );
 }

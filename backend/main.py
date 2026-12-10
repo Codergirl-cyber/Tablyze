@@ -31,6 +31,7 @@ from analysis import (
     normalize_missing_values,
     to_jsonable,
 )
+from advanced_analytics import analyze_advanced_dataframe
 from cleaning import cleaning_statistics, preview_cleaning
 from persistence import (
     SupabaseConfigurationError,
@@ -96,6 +97,17 @@ class CleaningOperationRequest(BaseModel):
 
 class CleaningHistoryRequest(BaseModel):
     revision: int = Field(..., ge=0)
+
+
+class AdvancedAnalyticsRequest(BaseModel):
+    source: str = "cleaned"
+    group_by: list[str] = Field(default_factory=list)
+    group_metric: str | None = None
+    group_aggregation: str = "count"
+    date_column: str | None = None
+    trend_metric: str | None = None
+    trend_aggregation: str = "sum"
+    granularity: str = "monthly"
 
 
 @app.get("/")
@@ -472,6 +484,30 @@ def explore_dataset(
         "categorical_options": categorical_options,
         "categorical_options_truncated": truncated_options,
     }
+
+
+@app.post("/dataset/analytics")
+def dataset_analytics(body: AdvancedAnalyticsRequest):
+    state = dataset_store.get_cleaning_state()
+    if state is None:
+        raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
+    dataframe = (
+        state.original_dataframe if body.source == "original" else state.dataframe
+    )
+    try:
+        return analyze_advanced_dataframe(
+            dataframe,
+            source=body.source,
+            group_by=body.group_by,
+            group_metric=body.group_metric,
+            group_aggregation=body.group_aggregation,
+            date_column=body.date_column,
+            trend_metric=body.trend_metric,
+            trend_aggregation=body.trend_aggregation,
+            granularity=body.granularity,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _cleaning_status(state) -> dict[str, Any]:
