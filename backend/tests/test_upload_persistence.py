@@ -105,6 +105,8 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
             page_count=2,
             table_count=1,
             ocr_pages=[],
+            ocr_failed_pages=[],
+            ocr_low_confidence_pages=[],
             dataframe_source="tables",
         )
         analysis = {"rows": 2, "columns": 1}
@@ -123,6 +125,8 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["pdf_metadata"]["tables_found"], 1)
         self.assertEqual(result["pdf_metadata"]["ocr_pages"], [])
+        self.assertEqual(result["pdf_metadata"]["ocr_failed_pages"], [])
+        self.assertEqual(result["pdf_metadata"]["ocr_low_confidence_pages"], [])
         stored_dataframe, stored_filename, stored_context = (
             set_dataset.call_args.args
         )
