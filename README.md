@@ -129,9 +129,11 @@ The upload endpoint stores each uploaded CSV or PDF and a complete analysis PDF 
 
 Keep the secret key server-side and never expose it in browser code. Row-level security is enabled with no client access policies, and the storage bucket is private. The saved analysis PDF download link expires after seven days. This app currently has no sign-in, so saved records are not associated with individual users and there is no user-facing history/retrieval page. Each successful upload stores the original file, the analysis PDF, and one analysis record. Uploads return an explicit error if Supabase is not configured or persistence fails.
 
-### PDF table extraction
+### PDF text, table, and OCR extraction
 
-The backend uses PyMuPDF and pdfplumber to read selectable PDF text and tables. PDFs must contain at least one usable table, and extracted tables must share a consistent column layout; text-only or scanned PDFs are rejected. Compatible tables are combined and analyzed by the same Pandas pipeline as CSV data, and the dashboard previews the extracted records. Searchable PDF text is also available to the Data Agent.
+The backend uses PyMuPDF and pdfplumber to read selectable PDF text and tables. Pages without selectable text are rendered individually and processed locally with RapidOCR; OCR is not sent to a third-party service. Tables with a consistent column layout are combined and analyzed by the same Pandas pipeline as CSV data. When a scanned PDF has readable text but no recognizable table, OCR text lines are available as a single-column dataset and to the Data Agent. Selectable-text PDFs still need a usable table, and table datasets must have a consistent column layout.
+
+Image-based tables are reconstructed from OCR bounding-box positions, with deskewed row grouping and fixed column slots so empty cells remain in place. Enable DEBUG logging for `pdf_processing` to inspect OCR text, inferred table bounds and column boundaries, detected row/column counts, and the reconstructed table before DataFrame creation. Debug logs can contain uploaded document contents.
 
 ---
 
@@ -176,7 +178,7 @@ tablyze/
 ## How It Works
 
 1. Upload a CSV or PDF file.
-2. FastAPI parses CSV data or extracts structurally consistent tables and searchable text from PDFs.
+2. FastAPI parses CSV data or extracts PDF tables and searchable text, using OCR only on scanned pages.
 3. FastAPI processes the extracted dataset using Pandas.
 4. Statistical summaries are generated.
 5. Correlations and missing values are computed.

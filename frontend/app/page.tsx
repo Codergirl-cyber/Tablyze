@@ -347,6 +347,27 @@ export default function Home() {
       result.pdf_metadata && typeof result.pdf_metadata === "object"
         ? (result.pdf_metadata as Record<string, unknown>)
         : null;
+    const ocrPages = Array.isArray(pdfMetadata?.ocr_pages)
+      ? pdfMetadata.ocr_pages.filter(
+          (page): page is number => typeof page === "number"
+        )
+      : [];
+    const ocrFailedPages = Array.isArray(pdfMetadata?.ocr_failed_pages)
+      ? pdfMetadata.ocr_failed_pages.filter(
+          (page): page is number => typeof page === "number"
+        )
+      : [];
+    const ocrLowConfidencePages = Array.isArray(
+      pdfMetadata?.ocr_low_confidence_pages
+    )
+      ? pdfMetadata.ocr_low_confidence_pages.filter(
+          (page): page is number => typeof page === "number"
+        )
+      : [];
+    const dataframeSource =
+      typeof pdfMetadata?.dataframe_source === "string"
+        ? pdfMetadata.dataframe_source
+        : "tables";
 
     return {
       rows,
@@ -366,6 +387,10 @@ export default function Home() {
       correlationMatrix: result.correlation_matrix || {},
       categoricalTopFrequencies: result.categorical_top_frequencies || {},
       pdfMetadata,
+      ocrPages,
+      ocrFailedPages,
+      ocrLowConfidencePages,
+      dataframeSource,
     };
   }, [result]);
 
@@ -430,7 +455,7 @@ export default function Home() {
                       </span>
                     </span>
                     <span className="text-sm text-gray-500">
-                      CSV or selectable-table PDFs, up to 10 MB. Scanned or text-only PDFs aren’t supported.
+                      CSV or PDFs, up to 10 MB. Scanned PDF pages are processed with OCR.
                     </span>
                     <span className={`mt-3 inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-medium transition-all duration-200 ${
                       selectedFileName
@@ -554,6 +579,11 @@ export default function Home() {
               {isUploading ? (
                 <UploadProgress currentStage={currentStage} status={uploadStatus} />
               ) : null}
+              {isUploading && file?.name.toLowerCase().endsWith(".pdf") ? (
+                <p className="mt-2 text-sm text-gray-500" role="status">
+                  Extracting PDF text and recognizing scanned pages individually.
+                </p>
+              ) : null}
 
               {errorMessage ? (
                 <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800" role="alert">
@@ -671,17 +701,44 @@ export default function Home() {
                   {derived?.pdfMetadata ? (
                     <div className="mt-4 rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm text-gray-600">
                       PDF analyzed: {String(derived.pdfMetadata.pages ?? 0)} pages,{" "}
-                      {String(derived.pdfMetadata.tables_found ?? 0)} compatible tables analyzed.
+                      {String(derived.pdfMetadata.tables_found ?? 0)} tables extracted.
+                      {derived.ocrPages.length > 0
+                        ? ` OCR processed pages ${derived.ocrPages.join(", ")}.`
+                        : ""}
+                      {derived.dataframeSource === "ocr_text"
+                        ? " No table structure was detected; recognized text is available as dataset rows."
+                        : ""}
+                    </div>
+                  ) : null}
+
+                  {derived?.ocrFailedPages?.length ? (
+                    <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+                      OCR could not read pages {derived.ocrFailedPages.join(", ")}. Other readable content was still extracted.
+                    </div>
+                  ) : null}
+                  {derived?.ocrLowConfidencePages?.length ? (
+                    <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+                      OCR confidence was low on pages {derived.ocrLowConfidencePages.join(", ")}. Review those extracted values before relying on them.
                     </div>
                   ) : null}
 
                   {derived?.pdfMetadata ? (
                     <div className="mt-4">
                       <SectionCard
-                        title="Extracted table preview"
-                        subtitle={`First ${derived.dataPreview.length} records extracted from the PDF${
-                          derived.dataPreviewTruncated ? " (preview only)" : ""
-                        }`}
+                        title={
+                          derived.dataframeSource === "ocr_text"
+                            ? "Recognized text preview"
+                            : "Extracted table preview"
+                        }
+                        subtitle={
+                          derived.dataframeSource === "ocr_text"
+                            ? `First ${derived.dataPreview.length} OCR text rows from the PDF${
+                                derived.dataPreviewTruncated ? " (preview only)" : ""
+                              }`
+                            : `First ${derived.dataPreview.length} records extracted from the PDF${
+                                derived.dataPreviewTruncated ? " (preview only)" : ""
+                              }`
+                        }
                       >
                         <KeyValueTable rows={derived.dataPreview} />
                       </SectionCard>
