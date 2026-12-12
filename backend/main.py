@@ -222,6 +222,8 @@ async def upload(file: UploadFile = File(...)):
                 "pages": extraction.page_count,
                 "tables_found": extraction.table_count,
                 "ocr_pages": extraction.ocr_pages,
+                "ocr_failed_pages": extraction.ocr_failed_pages,
+                "ocr_low_confidence_pages": extraction.ocr_low_confidence_pages,
                 "dataframe_source": extraction.dataframe_source,
             }
         else:
