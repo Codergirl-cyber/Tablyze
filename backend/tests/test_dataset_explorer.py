@@ -171,6 +171,27 @@ class DatasetExplorerRouteTests(unittest.TestCase):
             [(3, 1), (1, 2), (2, 2)],
         )
 
+    def test_find_value_does_not_append_matches_after_page_limit_across_chunks(self):
+        main.dataset_store.set_dataset(
+            pd.DataFrame({"Name": ["match"] * 100_000}),
+            "large.csv",
+        )
+        client = TestClient(main.app)
+
+        response = client.get(
+            "/dataset/find",
+            params={"value": "match", "offset": 0, "limit": 10},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["total_matches"], 100_000)
+        self.assertEqual(len(payload["matches"]), 10)
+        self.assertEqual(
+            [match["row_number"] for match in payload["matches"]],
+            list(range(1, 11)),
+        )
+
     def test_range_and_column_projection_are_combined_without_mutating_dataset(self):
         dataframe = pd.DataFrame(
             {

@@ -748,17 +748,18 @@ def find_dataset_value(
                 .nonzero()[0]
             )
             page_start = max(0, offset - total_matches)
-            page_stop = min(len(matching_rows), page_end - total_matches)
-            for row_offset in matching_rows[page_start:page_stop]:
-                row_index = batch_start + int(row_offset)
-                matches.append(
-                    {
-                        "row_number": row_index + 1,
-                        "column_number": column_index + 1,
-                        "column_name": column_name,
-                        "value": to_jsonable(column_values.iloc[row_index]),
-                    }
-                )
+            page_stop = max(0, min(len(matching_rows), page_end - total_matches))
+            if page_stop > page_start:
+                for row_offset in matching_rows[page_start:page_stop]:
+                    row_index = batch_start + int(row_offset)
+                    matches.append(
+                        {
+                            "row_number": row_index + 1,
+                            "column_number": column_index + 1,
+                            "column_name": column_name,
+                            "value": to_jsonable(column_values.iloc[row_index]),
+                        }
+                    )
             total_matches += len(matching_rows)
 
     if total_matches and offset >= total_matches:
