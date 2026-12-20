@@ -30,7 +30,9 @@ def _classify_cleaning_column(
     if known_type == "numeric":
         return "numeric", _numeric_conversion(series)
     if known_type == "date":
-        return "date", pd.to_datetime(series, format="mixed", errors="coerce")
+        return "date", pd.to_datetime(
+            series, format="mixed", errors="coerce", utc=True
+        )
     if known_type in {"categorical", "identifier"}:
         return known_type, series
     if known_type == "boolean":
@@ -311,9 +313,10 @@ def preview_cleaning(
                     source.astype("string").str.strip(),
                     format="mixed",
                     errors="coerce",
+                    utc=True,
                 )
             except (TypeError, ValueError):
-                converted = pd.to_datetime(source, errors="coerce")
+                converted = pd.to_datetime(source, errors="coerce", utc=True)
             invalid_mask = present & converted.isna()
         elif target_type == "boolean":
             normalized = source.astype("string").str.strip().str.casefold()

@@ -218,6 +218,34 @@ class CleaningTests(unittest.TestCase):
         stale_response = self.client.post("/dataset/cleaning/apply", json=request)
         self.assertEqual(stale_response.status_code, 409)
 
+    def test_mixed_timezone_dates_parse_consistently_in_cleaning(self):
+        dataframe = pd.DataFrame(
+            {"event_date": ["2025-01-01", "2025-01-02T12:00:00Z", None]}
+        )
+        stats = cleaning_statistics(dataframe, known_types={"event_date": "date"})
+        self.assertEqual(stats["column_types"]["event_date"], "date")
+        self.assertEqual(stats["missing_values"]["event_date"], 1)
+
+        preview = preview_cleaning(
+            dataframe,
+            {"kind": "convert_type", "column": "event_date", "target_type": "date"},
+            known_types={"event_date": "text"},
+        )
+        self.assertTrue(preview["valid"])
+        self.assertEqual(
+            str(preview["dataframe"]["event_date"].dtype), "datetime64[us, UTC]"
+        )
+        self.assertEqual(preview["affected_rows"], 2)
+
+        main.dataset_store.set_dataset(
+            dataframe,
+            "mixed_tz.csv",
+            column_types={"event_date": "date"},
+        )
+        status_response = self.client.get("/dataset/cleaning")
+        self.assertEqual(status_response.status_code, 200)
+        self.assertEqual(status_response.json()["column_types"]["event_date"], "date")
+
 
 if __name__ == "__main__":
     unittest.main()
