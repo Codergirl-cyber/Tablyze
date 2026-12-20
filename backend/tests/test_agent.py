@@ -452,6 +452,49 @@ class AgentInvestigationTests(unittest.TestCase):
         self.assertEqual(mock_investigate.call_args.kwargs["document_context"], context)
         
 
+    def test_investigation_trace_uses_safe_contract_without_raw_outputs_or_errors(self):
+        llm = ScriptedLLM(
+            [
+                {"action": "run_tool", "tool": "profile_dataset", "reason": "Trigger failure."},
+                {"action": "run_tool", "tool": "get_missing_values", "reason": "Check nulls."},
+                {"action": "finish", "reason": "Done."},
+                {"answer": "Completed with partial tool results.", "evidence": []},
+            ]
+        )
+        real_run_tool = agent.run_tool
+
+        def flaky_run_tool(tool_name, df, analysis):
+            if tool_name == "profile_dataset":
+                raise RuntimeError("secret-traceback-detail")
+            return real_run_tool(tool_name, df, analysis)
+
+        with patch.object(agent, "run_tool", side_effect=flaky_run_tool):
+            result = self.investigate_with_llm("Check dataset health.", llm)
+
+        self.assertEqual(
+            result["investigation"],
+            [
+                {
+                    "step": 1,
+                    "tool": "profile_dataset",
+                    "reason": "Trigger failure.",
+                    "status": "error",
+                    "summary": "Tool execution failed.",
+                },
+                {
+                    "step": 2,
+                    "tool": "get_missing_values",
+                    "reason": "Check nulls.",
+                    "status": "ok",
+                    "summary": "Completed successfully.",
+                },
+            ],
+        )
+        for item in result["investigation"]:
+            self.assertNotIn("result", item)
+            self.assertNotIn("error", item)
+        self.assertNotIn("secret-traceback-detail", json.dumps(result["investigation"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -686,6 +686,21 @@ def investigate(
             conversation_history,
         )
 
+        investigation_trace = [
+            {
+                "step": index,
+                "tool": step["tool"],
+                "reason": step.get("reason", ""),
+                "status": "ok" if "result" in step else "error",
+                "summary": (
+                    "Completed successfully."
+                    if "result" in step
+                    else "Tool execution failed."
+                ),
+            }
+            for index, step in enumerate(steps, start=1)
+        ]
+
         return {
             "question": question,
             "answer": final_result["answer"],
@@ -694,7 +709,7 @@ def investigate(
                 step["tool"] for step in successful_steps
             ],
             "tool_results": tool_outputs,
-            "investigation": steps,
+            "investigation": investigation_trace,
         }
 
     except LLMError as exc:

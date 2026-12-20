@@ -9,6 +9,7 @@ export type InvestigationStep = {
   step: number;
   tool: string;
   reason: string;
+  status?: "ok" | "error";
   summary: string;
   error?: string;
 };
@@ -126,14 +127,21 @@ function parseSuccessPayload(data: unknown): InvestigateResponse {
           (item): item is Record<string, unknown> =>
             Boolean(item) && typeof item === "object"
         )
-        .map((item, index) => ({
+        .map((item, index): InvestigationStep => ({
           step: Number(item.step ?? index + 1),
           tool: String(item.tool ?? ""),
           reason: String(item.reason ?? ""),
+          status:
+            item.status === "ok" || item.status === "error"
+              ? item.status
+              : undefined,
           summary: String(item.summary ?? ""),
           error: typeof item.error === "string" ? item.error : undefined,
         }))
-        .filter((item) => Number.isInteger(item.step) && item.tool.length > 0)
+        .filter(
+          (item) =>
+            Number.isInteger(item.step) && item.step > 0 && item.tool.length > 0
+        )
     : undefined;
 
   return {
