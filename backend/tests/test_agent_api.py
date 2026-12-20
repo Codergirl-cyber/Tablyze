@@ -71,7 +71,7 @@ class AgentApiTests(unittest.TestCase):
         self.assertEqual(response.json()["tools_used"], ["get_missing_values"])
 
     def test_missing_dataset_is_reported_without_calling_agent(self):
-        with patch.object(main.dataset_store, "get_dataset", return_value=None):
+        with patch.object(main.dataset_store, "get_cleaning_state", return_value=None):
             with patch("main.investigate") as investigate:
                 response = self.client.post(
                     "/api/agent/investigate",
