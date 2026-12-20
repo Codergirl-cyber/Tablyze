@@ -286,6 +286,7 @@ class AgentInvestigationTests(unittest.TestCase):
 
         self.assertEqual([item["source"] for item in result["evidence"]], ["get_missing_values"])
 
+
     def test_follow_up_context_guides_tools_but_current_results_support_answer(self):
         history = [
             {"role": "user", "content": "Which column has the most missing values?"},
@@ -412,6 +413,44 @@ class AgentInvestigationTests(unittest.TestCase):
             valid_history,
         )
         self.assertEqual(agent._validate_conversation_history([]), [])
+
+    def test_investigate_route_uses_cleaned_dataframe_and_preserves_pdf_context(self):
+        import main
+
+        original = pd.DataFrame({"amount": [10.0, None, 30.0]})
+        cleaned = pd.DataFrame({"amount": [10.0, 20.0, 30.0]})
+        context = "Page 1\nRevenue doubled."
+        main.dataset_store.set_dataset(
+            original,
+            "report.pdf",
+            document_context=context,
+            column_types={"amount": "numeric"},
+        )
+        main.dataset_store.commit_cleaning(
+            cleaned,
+            {"description": "Fill missing values.", "affected_rows": 1, "details": {}},
+            expected_revision=0,
+            column_types={"amount": "numeric"},
+        )
+
+        with patch.object(
+            main,
+            "investigate",
+            return_value={
+                "question": "Check data",
+                "answer": "All values present.",
+                "evidence": [],
+                "tools_used": [],
+                "investigation": [],
+            },
+        ) as mock_investigate:
+            response = main.agent_investigate(main.InvestigateRequest(question="Check data"))
+
+        self.assertEqual(response["answer"], "All values present.")
+        passed_df = mock_investigate.call_args.args[1]
+        pd.testing.assert_frame_equal(passed_df, cleaned)
+        self.assertEqual(mock_investigate.call_args.kwargs["document_context"], context)
+        
 
 
 if __name__ == "__main__":

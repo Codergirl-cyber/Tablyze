@@ -30,6 +30,7 @@ class CleaningSnapshot:
     column_types: dict[str, str] | None
     history: list[dict[str, Any]]
     revision: int
+    document_context: str | None = None
 
 
 class DatasetRevisionConflict(Exception):
@@ -93,6 +94,7 @@ class DatasetStore:
                 ),
                 history=[entry.copy() for entry in current.cleaning_history],
                 revision=current.revision,
+                document_context=current.document_context,
             )
 
     def commit_cleaning(

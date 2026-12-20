@@ -956,7 +956,7 @@ def export_cleaned_dataset():
 
 @app.post("/api/agent/investigate")
 def agent_investigate(body: InvestigateRequest):
-    stored = dataset_store.get_dataset()
+    stored = dataset_store.get_cleaning_state()
     if stored is None:
         return JSONResponse(
             content={
