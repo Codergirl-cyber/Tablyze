@@ -17,8 +17,8 @@ MAX_REQUEST_ATTEMPTS = 2
 RETRYABLE_HTTP_STATUSES = {408, 429, 500, 502, 503, 504}
 MAX_RATE_LIMIT_RETRY_DELAY_SECONDS = 30
 
-# Load .env from the Tablyze project root.
-ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+# Load .env from the backend directory to match main.py.
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(dotenv_path=ENV_FILE, override=False)
 
 

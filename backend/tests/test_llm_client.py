@@ -195,6 +195,12 @@ class LLMClientTests(unittest.TestCase):
         self.assertEqual(request.call_count, 1)
         self.assertNotIn("secret-key", str(raised.exception))
 
+    def test_env_file_matches_backend_directory(self):
+        expected = os.path.abspath(
+            os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env")
+        )
+        self.assertEqual(str(llm_client.ENV_FILE.resolve()), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

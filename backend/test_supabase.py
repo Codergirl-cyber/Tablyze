@@ -1,9 +1,23 @@
 import os
+import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
 from supabase import create_client
 
-SUPABASE_URL = "https://lttegoacdexetogpduau.supabase.co"
-SUPABASE_PUBLISHABLE_KEY = "sb_publishable_0Satb3UeLJSumGOsrpkbIA_m0ubZ1gu"
-SUPABASE_JWKS_URL = "https://lttegoacdexetogpduau.supabase.co/auth/v1/.well-known/jwks.json"
+load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env", override=False)
+
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
+SUPABASE_PUBLISHABLE_KEY = os.getenv("SUPABASE_PUBLISHABLE_KEY", "").strip()
+
+if not SUPABASE_URL or not SUPABASE_PUBLISHABLE_KEY:
+    print("Missing SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY in environment.")
+    sys.exit(1)
+
+SUPABASE_JWKS_URL = os.getenv(
+    "SUPABASE_JWKS_URL",
+    f"{SUPABASE_URL.rstrip('/')}/auth/v1/.well-known/jwks.json",
+).strip()
 
 print("Testing Supabase connection...")
 
