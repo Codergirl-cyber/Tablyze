@@ -33,7 +33,7 @@ def generate_analysis_pdf(filename: str, analysis: dict) -> bytes:
     story = [
         Paragraph("Dataset Analysis Report", styles["Title"]),
         Spacer(1, 8),
-        Paragraph(f"<b>CSV file:</b> {escape(safe_filename)}", styles["BodyText"]),
+        Paragraph(f"<b>Uploaded file:</b> {escape(safe_filename)}", styles["BodyText"]),
         Paragraph(
             "<b>Generated (UTC):</b> "
             + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),

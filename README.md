@@ -1,229 +1,204 @@
-# 📊 Tablyze
+# Tablyze
 
-Tablyze is an AI-powered data analysis tool that lets you upload CSV files or PDFs, instantly visualize key statistics, and generate human-readable insights using AI.
+Tablyze is an AI-powered data analysis application that lets you upload CSV files or selectable-table PDFs, inspect and clean datasets interactively, explore statistical profiles and charts, export reports, and ask grounded questions using the Data Agent.
 
-Built with **Next.js**, **FastAPI**, **Pandas**, **Plotly**, and **Groq AI**.
-
----
-
-## ✨ Features
-
-- 📂 Upload CSV and PDF files
-- 📄 Extract tables and searchable text from PDFs
-- 📈 Interactive dashboard
-- 📊 Summary statistics
-- 🔍 Missing value analysis
-- 📉 Correlation heatmap
-- 📦 Data type detection
-- 🤖 Conversational AI Data Agent for dataset questions and evidence-backed follow-ups
-- ⚡ Fast API backend
-- 🎨 Modern responsive UI
+Built with **Next.js**, **FastAPI**, **Pandas**, **NumPy**, **Recharts**, **Supabase**, and **Groq / Gemini / Ollama**.
 
 ---
 
-## 🛠️ Tech Stack
+## Features
+
+- Drag-and-drop or browse upload for CSV and PDF files (up to 10 MB)
+- PDF table and searchable text extraction via PyMuPDF and `pdfplumber`
+- Summary statistics, heuristic column classification, missing value analysis, and correlation heatmap
+- Interactive Data Explorer with search, filtering, sorting, pagination, and column controls
+- Reversible Data Cleaning pipeline with preview, apply, undo, reset, optimistic revision checks, and cleaned CSV export
+- Advanced statistical analytics (distributions, skewness, IQR/Z-score outliers, group-by aggregations, time trends, deterministic insights)
+- Grounded Data Agent investigating the active cleaned dataset revision (plus extracted PDF narrative context) with safe step tracing
+- Report generation (client-side PDF export and server-side ReportLab PDF archived in Supabase Storage)
+
+---
+
+## Tech Stack
 
 ### Frontend
-- Next.js
-- React
-- TypeScript
-- Tailwind CSS
+- Next.js 16 (App Router, Turbopack)
+- React 19
+- TypeScript 5
+- Tailwind CSS v4
 - Recharts
+- Framer Motion
+- `html2canvas-pro` and `jspdf` (client-side dashboard PDF export)
 
 ### Backend
-- FastAPI
-- Pandas
-- NumPy
-- PyMuPDF and pdfplumber
-- Uvicorn
+- FastAPI & Uvicorn (Python >= 3.12)
+- Pandas & NumPy
+- PyMuPDF & `pdfplumber`
+- ReportLab (archived analysis JSON PDF)
+- Supabase Python SDK (Postgres + private Storage)
+- Redis client (optional; upload caching is currently disabled via `UPLOAD_CACHE_ENABLED = False`)
 
-### AI
-- Groq API
-- Llama 3
-
----
-
-## 📸 Screenshots
-
-> upcoming...
-
-```
-/screenshots
-    dashboard.png
-    upload.png
-    summary.png
-```
+### AI Providers
+- Groq API (OpenAI-compatible chat completions)
+- Google Gemini API
+- Ollama (local models)
 
 ---
 
-## 🚀 Getting Started
+## Getting Started
 
-### Clone the repository
+### Prerequisites
+- Python 3.12+
+- Node.js 20+
+- A Supabase project configured with [`supabase/schema.sql`](./supabase/schema.sql)
 
-```bash
-git clone https://github.com/yourusername/tablyze.git
-cd tablyze
-```
-
----
-
-## Backend Setup
+### Backend Setup
 
 ```bash
 cd backend
-
 python -m venv venv
 
 # Windows
 venv\Scripts\activate
+# macOS / Linux
+source venv/bin/activate
 
 pip install -r requirements.txt
-
+copy .env.example .env   # Windows (or: cp .env.example .env)
 uvicorn main:app --reload
 ```
 
-Backend runs on:
+Backend runs at `http://localhost:8000`.
 
+Run the backend test suite:
+
+```bash
+cd backend
+python -m unittest discover -s tests
 ```
-http://localhost:8000
-```
 
----
-
-## Frontend Setup
+### Frontend Setup
 
 ```bash
 cd frontend
-
 npm install
 npm run dev
 ```
 
-Frontend runs on:
+Frontend runs at `http://localhost:3000`.
 
-```
-http://localhost:3000
+Check frontend lint, types, and production build:
+
+```bash
+cd frontend
+npm run lint
+npx tsc --noEmit
+npm run build
 ```
 
 ---
 
 ## Environment Variables
 
-Create a `.env` file inside the backend folder (see `backend/.env.example`).
+Copy [`backend/.env.example`](./backend/.env.example) to `backend/.env` and fill in your values. Never commit real credentials or `.env` files.
 
 ```env
-GROQ_API_KEY=your_api_key_here
+LLM_PROVIDER=groq
+LLM_MODEL=llama-3.3-70b-versatile
+LLM_TIMEOUT_SECONDS=60
+MAX_AGENT_STEPS=5
+
+GROQ_API_KEY=your_groq_api_key_here
+GEMINI_API_KEY=your_gemini_api_key_here
+OLLAMA_BASE_URL=http://localhost:11434
+
 SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SECRET_KEY=your-supabase-secret-key
+SUPABASE_SECRET_KEY=your_supabase_secret_key_here
 SUPABASE_STORAGE_BUCKET=bucket1
+
+# Optional (used only by backend/test_supabase.py)
+SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key_here
+
+# Optional (unused while UPLOAD_CACHE_ENABLED = False)
+REDIS_URL=redis://localhost:6379/0
+CACHE_TTL=3600
+
+CORS_ORIGINS=http://localhost:3000
 ```
+
+Frontend server-side API proxy routes read `BACKEND_URL` (with fallback to `NEXT_PUBLIC_API_URL`, then `http://127.0.0.1:8000`).
 
 ### Supabase persistence
 
-The upload endpoint stores each uploaded CSV or PDF and a complete analysis PDF in the private Supabase Storage bucket `bucket1`, alongside the analysis record in the `dataset_analyses` Postgres table. The dashboard provides a temporary signed link to download the stored analysis PDF.
+The upload endpoint stores each uploaded CSV or PDF and an archived analysis PDF in the private Supabase Storage bucket `bucket1`, alongside the analysis record in `public.dataset_analyses`. The dashboard receives a temporary signed link (7-day expiry) to download the archived PDF.
 
 1. Create a Supabase project.
-2. Run the complete [`supabase/schema.sql`](./supabase/schema.sql) in the SQL Editor for that same project. It creates the `public.dataset_analyses` table and `bucket1`, grants the backend service role the required table access, and requests a PostgREST schema-cache reload.
-3. Add `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and optionally `SUPABASE_STORAGE_BUCKET` to `backend/.env` (locally) and the backend deployment environment. Find the project URL and secret key in your Supabase project's API settings. The bucket setting defaults to `bucket1`.
-4. Restart/redeploy the backend.
+2. Run [`supabase/schema.sql`](./supabase/schema.sql) in the SQL Editor for that project.
+3. Configure `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and optionally `SUPABASE_STORAGE_BUCKET` in `backend/.env`.
+4. Restart the backend.
 
-Keep the secret key server-side and never expose it in browser code. Row-level security is enabled with no client access policies, and the storage bucket is private. The saved analysis PDF download link expires after seven days. This app currently has no sign-in, so saved records are not associated with individual users and there is no user-facing history/retrieval page. Each successful upload stores the original file, the analysis PDF, and one analysis record. Uploads return an explicit error if Supabase is not configured or persistence fails.
+Keep `SUPABASE_SECRET_KEY` server-side only. Row-level security is enabled with no client access policies, and the storage bucket is private. Uploads return an explicit error if Supabase is unconfigured or persistence fails.
 
 ### PDF text, table, and OCR extraction
 
-The backend uses PyMuPDF and pdfplumber to read selectable PDF text and tables. Pages without selectable text are rendered individually and processed locally with RapidOCR; OCR is not sent to a third-party service. Tables with a consistent column layout are combined and analyzed by the same Pandas pipeline as CSV data. When a scanned PDF has readable text but no recognizable table, OCR text lines are available as a single-column dataset and to the Data Agent. Selectable-text PDFs still need a usable table, and table datasets must have a consistent column layout.
-
-Image-based tables are reconstructed from OCR bounding-box positions, with deskewed row grouping and fixed column slots so empty cells remain in place. Enable DEBUG logging for `pdf_processing` to inspect OCR text, inferred table bounds and column boundaries, detected row/column counts, and the reconstructed table before DataFrame creation. Debug logs can contain uploaded document contents.
+The backend uses PyMuPDF and `pdfplumber` to read selectable PDF text and tables. PDFs must contain at least one usable table with a consistent column layout; text-only or scanned PDFs are rejected. Searchable PDF text is also passed as untrusted evidence to the Data Agent.
 
 ---
 
 ## Project Structure
 
-```
-tablyze/
-│
+```text
+tabexplain/
+├── backend/
+│   ├── agent/
+│   │   ├── __init__.py
+│   │   ├── agent.py
+│   │   ├── llm.py
+│   │   ├── llm_client.py
+│   │   ├── state.py
+│   │   └── tools.py
+│   ├── tests/
+│   ├── advanced_analytics.py
+│   ├── analysis.py
+│   ├── cache.py
+│   ├── cleaning.py
+│   ├── main.py
+│   ├── pdf_processing.py
+│   ├── persistence.py
+│   ├── reporting.py
+│   ├── test_supabase.py
+│   ├── .env.example
+│   ├── pyproject.toml
+│   ├── requirements.txt
+│   └── vercel.json
 ├── frontend/
 │   ├── app/
 │   │   ├── api/
 │   │   ├── components/
+│   │   ├── lib/
 │   │   ├── globals.css
 │   │   ├── layout.tsx
 │   │   └── page.tsx
 │   ├── public/
+│   │   └── sample.csv
+│   ├── eslint.config.mjs
+│   ├── next.config.ts
 │   ├── package.json
-│   ├── tsconfig.json
-│   └── next.config.ts
-│
-├── backend/
-│   ├── agent/
-│   ├── tests/
-│   ├── main.py
-│   ├── analysis.py
-│   ├── pdf_processing.py
-│   ├── cache.py
-│   ├── persistence.py
-│   ├── reporting.py
-│   ├── requirements.txt
-│   ├── .env.example
-│   ├── pyproject.toml
-│   └── .env
-│
-├── sample.csv
+│   └── tsconfig.json
+├── supabase/
+│   └── schema.sql
 ├── LICENSE
 └── README.md
 ```
 
 ---
 
-## How It Works
-
-1. Upload a CSV or PDF file.
-2. FastAPI parses CSV data or extracts PDF tables and searchable text, using OCR only on scanned pages.
-3. FastAPI processes the extracted dataset using Pandas.
-4. Statistical summaries are generated.
-5. Correlations and missing values are computed.
-6. The Data Agent can answer follow-up questions using recent conversation context to resolve references; findings remain grounded in current table analysis or extracted PDF text.
-7. Results are displayed in an interactive dashboard.
-
----
-
-## Example AI Input
-
-```json
-{
-  "rows": 891,
-  "columns": 12,
-  "missing": {
-    "Age": 177,
-    "Cabin": 687
-  },
-  "correlations": {
-    "Fare-Pclass": -0.55
-  }
-}
-```
-
----
-
 ## Future Improvements
 
-- Export reports as PDF
-- More visualization types
-- Multiple dataset comparison
-- User authentication
-- Drag-and-drop upload
-- AI recommendations for preprocessing
-
----
-
-## Contributing
-
-Contributions are welcome!
-
-1. Fork the repository
-2. Create a feature branch
-3. Commit your changes
-4. Open a Pull Request
+- Durable multi-user dataset persistence and authentication
+- Multiple dataset comparison and saved analysis history
+- Multi-table and OCR-capable PDF extraction
+- Asynchronous background processing and streaming agent updates
 
 ---
 
@@ -231,10 +206,6 @@ Contributions are welcome!
 
 This project is licensed under the MIT License.
 
----
-
 ## Author
 
 **Shruti Bhute**
-
-If you found this project useful, consider giving it a ⭐ on GitHub.
