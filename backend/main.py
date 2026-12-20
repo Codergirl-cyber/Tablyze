@@ -62,9 +62,10 @@ logger.info(
 del _groq_key
 
 # ---------------------------------------------------------------------------
-# Initialise the Redis cache (fails gracefully if Redis is unavailable)
+# Initialise the Redis cache only when upload caching is enabled
 # ---------------------------------------------------------------------------
-cache = RedisCache()
+UPLOAD_CACHE_ENABLED = False
+cache = RedisCache() if UPLOAD_CACHE_ENABLED else None
 
 # ---------------------------------------------------------------------------
 # CORS Configuration
@@ -80,7 +81,6 @@ logger.info("CORS allowed origins: %s", allowed_origins)
 
 app = FastAPI()
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-UPLOAD_CACHE_ENABLED = False
 
 app.add_middleware(
     CORSMiddleware,
@@ -145,7 +145,7 @@ def debug_env():
         return JSONResponse(content={"error": "Not found"}, status_code=404)
 
     return {
-        "redis_available": cache.available,
+        "redis_available": bool(cache and cache.available),
         "redis_url_set": bool(os.getenv("REDIS_URL")),
         "cors_origins": allowed_origins,
         "python_version": os.sys.version,
@@ -194,7 +194,7 @@ async def upload(file: UploadFile = File(...)):
         # ------------------------------------------------------------------
         # Try fetching cached analysis results for this exact CSV content.
         # ------------------------------------------------------------------
-        if UPLOAD_CACHE_ENABLED and not is_pdf:
+        if UPLOAD_CACHE_ENABLED and cache is not None and not is_pdf:
             try:
                 cached = cache.get(file_bytes)
             except Exception as exc:
@@ -273,7 +273,7 @@ async def upload(file: UploadFile = File(...)):
         # ------------------------------------------------------------------
         # Store the analysis result in the cache for future requests
         # ------------------------------------------------------------------
-        if UPLOAD_CACHE_ENABLED and not is_pdf:
+        if UPLOAD_CACHE_ENABLED and cache is not None and not is_pdf:
             try:
                 cache.set(file_bytes, result)
             except Exception as exc:
