@@ -128,6 +128,22 @@ CORS_ORIGINS=http://localhost:3000
 
 Frontend server-side API proxy routes read `BACKEND_URL` (with fallback to `NEXT_PUBLIC_API_URL`, then `http://127.0.0.1:8000`).
 
+### Frontend Authentication (Supabase Auth)
+
+Copy [`frontend/.env.example`](./frontend/.env.example) to `frontend/.env.local` and configure your Supabase project values:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key_here
+```
+
+- `/` remains public so visitors can access the landing experience and `sample.csv` demo.
+- `/login` and `/signup` handle email/password authentication.
+- `/auth/callback` exchanges email confirmation codes for a session cookie.
+- `/dashboard` requires an authenticated session and redirects unauthenticated visitors to `/login?next=/dashboard`.
+
+In Supabase Auth settings, add your local and deployed `/auth/callback` URLs to the allowed redirect URLs.
+
 ### Supabase persistence
 
 The upload endpoint stores each uploaded CSV or PDF and an archived analysis PDF in the private Supabase Storage bucket `bucket1`, alongside the analysis record in `public.dataset_analyses`. The dashboard receives a temporary signed link (7-day expiry) to download the archived PDF.

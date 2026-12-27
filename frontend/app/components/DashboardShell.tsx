@@ -7,10 +7,12 @@ import { fadeInUp } from "./AnimatedContainer";
 export default function DashboardShell({
   title,
   subtitle,
+  headerAction,
   children,
 }: {
   title: string;
   subtitle?: string;
+  headerAction?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -21,10 +23,11 @@ export default function DashboardShell({
         initial="hidden"
         animate="visible"
       >
-        <div className="flex items-baseline justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 tracking-tight">
             {title}
           </h1>
+          {headerAction ? <div className="shrink-0">{headerAction}</div> : null}
         </div>
         {subtitle ? (
           <p className="mt-1 text-sm sm:text-base text-gray-600 leading-snug">
