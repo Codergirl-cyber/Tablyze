@@ -190,10 +190,12 @@ function BoxPlot({ summary, column }: {
 
 export default function AdvancedAnalytics({
   datasetVersion,
+  datasetId = null,
   dataRevision,
   columnTypes,
 }: {
   datasetVersion: number;
+  datasetId?: string | null;
   dataRevision: number;
   columnTypes: Record<string, string>;
 }) {
@@ -260,6 +262,7 @@ export default function AdvancedAnalytics({
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            ...(datasetId ? { dataset_id: datasetId } : {}),
             source,
             group_by: activeGroupBy,
             group_metric: groupMetric || null,
@@ -291,6 +294,7 @@ export default function AdvancedAnalytics({
     };
   }, [
     datasetVersion,
+    datasetId,
     dataRevision,
     source,
     activeGroupBy,

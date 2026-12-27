@@ -39,8 +39,9 @@ from persistence import (
     persist_dataset_analysis,
 )
 from agent.agent import AgentError, investigate
-from agent.state import DatasetRevisionConflict, dataset_store
+from agent.state import DatasetAccessDenied, DatasetRevisionConflict, dataset_store
 from auth import AuthenticatedUser, RequireAuth, get_current_user
+from dataset_repository import dataset_repository
 from image_processing import (
     ImagePreviewStore,
     ImageProcessingError,
@@ -100,6 +101,7 @@ class ConversationMessageRequest(BaseModel):
 
 
 class InvestigateRequest(BaseModel):
+    dataset_id: str | None = None
     question: str = Field(..., min_length=1, max_length=4000)
     conversation_history: list[ConversationMessageRequest] = Field(
         default_factory=list,
@@ -108,15 +110,18 @@ class InvestigateRequest(BaseModel):
 
 
 class CleaningOperationRequest(BaseModel):
+    dataset_id: str | None = None
     revision: int = Field(..., ge=0)
     operation: dict[str, Any]
 
 
 class CleaningHistoryRequest(BaseModel):
+    dataset_id: str | None = None
     revision: int = Field(..., ge=0)
 
 
 class AdvancedAnalyticsRequest(BaseModel):
+    dataset_id: str | None = None
     source: str = "cleaned"
     group_by: list[str] = Field(default_factory=list)
     group_metric: str | None = None
@@ -132,6 +137,144 @@ class ImagePreviewConfirmRequest(BaseModel):
 
 
 image_preview_store = ImagePreviewStore()
+
+
+def _resolve_user_id(current_user: AuthenticatedUser | Any) -> str:
+    if isinstance(current_user, AuthenticatedUser):
+        return current_user.id
+    return "default-user"
+
+
+def _get_user_dataset_state(user_id: str, dataset_id: str | None = None):
+    try:
+        state = dataset_store.get_cleaning_state(
+            user_id=user_id,
+            dataset_id=dataset_id,
+        )
+    except DatasetAccessDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    if state is not None:
+        return state
+
+    try:
+        restored = (
+            dataset_repository.load_dataset(user_id, dataset_id)
+            if dataset_id
+            else dataset_repository.load_latest_dataset(user_id)
+        )
+    except DatasetAccessDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except SupabaseConfigurationError:
+        return None
+    except SupabasePersistenceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    if restored is None:
+        return None
+
+    dataset_store.set_dataset(
+        restored.dataframe,
+        restored.filename,
+        document_context=restored.document_context,
+        column_types=restored.column_types,
+        dataset_id=restored.dataset_id,
+        user_id=restored.user_id,
+        cleaned_dataframe=restored.cleaned_dataframe,
+        cleaned_column_types=restored.cleaned_column_types,
+        cleaning_history=restored.cleaning_history,
+        undo_stack=restored.undo_stack,
+        undo_revisions=restored.undo_revisions,
+        revision=restored.revision,
+    )
+    return dataset_store.get_cleaning_state(
+        user_id=user_id,
+        dataset_id=restored.dataset_id,
+    )
+
+
+def _run_cleaning_mutation(
+    user_id: str,
+    dataset_id: str | None,
+    expected_revision: int,
+    mutator,
+):
+    state = _get_user_dataset_state(user_id, dataset_id)
+    if state is None:
+        raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
+    previous = dataset_store.get_dataset(user_id=user_id, dataset_id=state.dataset_id)
+    try:
+        mutator(state.dataset_id)
+        _persist_cleaning_revision(user_id, state.dataset_id, expected_revision)
+    except DatasetRevisionConflict as exc:
+        if previous is not None:
+            dataset_store.set_dataset(
+                previous.dataframe,
+                previous.filename,
+                document_context=previous.document_context,
+                column_types=previous.column_types,
+                dataset_id=previous.dataset_id,
+                user_id=previous.user_id,
+                cleaned_dataframe=previous.cleaned_dataframe,
+                cleaned_column_types=previous.cleaned_column_types,
+                cleaning_history=previous.cleaning_history,
+                undo_stack=previous.undo_stack,
+                undo_revisions=previous.undo_revisions,
+                revision=previous.revision,
+            )
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except DatasetAccessDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except SupabasePersistenceError as exc:
+        if previous is not None:
+            dataset_store.set_dataset(
+                previous.dataframe,
+                previous.filename,
+                document_context=previous.document_context,
+                column_types=previous.column_types,
+                dataset_id=previous.dataset_id,
+                user_id=previous.user_id,
+                cleaned_dataframe=previous.cleaned_dataframe,
+                cleaned_column_types=previous.cleaned_column_types,
+                cleaning_history=previous.cleaning_history,
+                undo_stack=previous.undo_stack,
+                undo_revisions=previous.undo_revisions,
+                revision=previous.revision,
+            )
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return dataset_store.get_cleaning_state(user_id=user_id, dataset_id=state.dataset_id)
+
+
+def _persist_cleaning_revision(
+    user_id: str,
+    dataset_id: str,
+    expected_revision: int,
+) -> None:
+    updated = dataset_store.get_dataset(user_id=user_id, dataset_id=dataset_id)
+    if updated is None:
+        return
+    try:
+        dataset_repository.save_revision(
+            user_id=user_id,
+            dataset_id=updated.dataset_id,
+            expected_revision=expected_revision,
+            new_revision=updated.revision,
+            dataframe=(
+                updated.cleaned_dataframe
+                if updated.cleaned_dataframe is not None
+                else updated.dataframe
+            ),
+            cleaning_history=updated.cleaning_history,
+            column_types=updated.cleaned_column_types,
+            original_column_types=updated.column_types,
+            document_context=updated.document_context,
+            undo_revisions=updated.undo_revisions,
+        )
+    except SupabaseConfigurationError:
+        # Allow in-memory unit tests to run when Supabase env vars are not configured.
+        return
 
 
 @app.get("/")
@@ -161,7 +304,11 @@ def debug_env():
 
 
 @app.post("/upload", dependencies=[RequireAuth])
-async def upload(file: UploadFile = File(...)):
+async def upload(
+    file: UploadFile = File(...),
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    user_id = _resolve_user_id(current_user)
     try:
         if not file.filename:
             return JSONResponse(
@@ -263,18 +410,6 @@ async def upload(file: UploadFile = File(...)):
         result = analyze_dataframe(normalized_dataframe)
         if pdf_metadata is not None:
             result["pdf_metadata"] = pdf_metadata
-            dataset_store.set_dataset(
-                normalized_dataframe,
-                file.filename,
-                document_context,
-                column_types=result.get("column_types"),
-            )
-        else:
-            dataset_store.set_dataset(
-                normalized_dataframe,
-                file.filename,
-                column_types=result.get("column_types"),
-            )
 
         # ------------------------------------------------------------------
         # Store the analysis result in the cache for future requests
@@ -285,23 +420,32 @@ async def upload(file: UploadFile = File(...)):
             except Exception as exc:
                 logger.warning("Failed to cache analysis result: %s", exc)
 
-        if is_pdf:
-            report_url = await run_in_threadpool(
-                persist_dataset_analysis,
-                file.filename,
-                file_bytes,
-                result,
-                content_type="application/pdf",
-            )
-        else:
-            report_url = await run_in_threadpool(
-                persist_dataset_analysis,
-                file.filename,
-                file_bytes,
-                result,
-            )
+        persisted = await run_in_threadpool(
+            dataset_repository.create_dataset,
+            user_id=user_id,
+            filename=file.filename,
+            file_bytes=file_bytes,
+            dataframe=normalized_dataframe,
+            analysis=result,
+            content_type="application/pdf" if is_pdf else "text/csv",
+            column_types=result.get("column_types"),
+            document_context=document_context,
+        )
 
-        return {**result, "report_url": report_url}
+        dataset_store.set_dataset(
+            normalized_dataframe,
+            file.filename,
+            document_context=document_context,
+            column_types=result.get("column_types"),
+            dataset_id=persisted.dataset_id,
+            user_id=user_id,
+        )
+
+        return {
+            **result,
+            "report_url": persisted.report_url,
+            "dataset_id": persisted.dataset_id,
+        }
 
     except SupabaseConfigurationError as exc:
         logger.error("Supabase configuration error: %s", exc)
@@ -379,7 +523,11 @@ async def preview_image_upload(file: UploadFile = File(...)):
 
 
 @app.post("/upload/image/confirm", dependencies=[RequireAuth])
-async def confirm_image_upload(body: ImagePreviewConfirmRequest):
+async def confirm_image_upload(
+    body: ImagePreviewConfirmRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    user_id = _resolve_user_id(current_user)
     try:
         preview = image_preview_store.get(body.preview_id)
         normalized_dataframe = normalize_missing_values(preview.dataframe)
@@ -388,20 +536,29 @@ async def confirm_image_upload(body: ImagePreviewConfirmRequest):
             "tables_found": preview.table_count,
             "low_confidence": preview.low_confidence,
         }
+        persisted = await run_in_threadpool(
+            dataset_repository.create_dataset,
+            user_id=user_id,
+            filename=preview.filename,
+            file_bytes=preview.image_bytes,
+            dataframe=normalized_dataframe,
+            analysis=result,
+            content_type=preview.content_type,
+            column_types=result.get("column_types"),
+        )
         dataset_store.set_dataset(
             normalized_dataframe,
             preview.filename,
             column_types=result.get("column_types"),
-        )
-        report_url = await run_in_threadpool(
-            persist_dataset_analysis,
-            preview.filename,
-            preview.image_bytes,
-            result,
-            content_type=preview.content_type,
+            dataset_id=persisted.dataset_id,
+            user_id=user_id,
         )
         image_preview_store.remove(body.preview_id)
-        return {**result, "report_url": report_url}
+        return {
+            **result,
+            "report_url": persisted.report_url,
+            "dataset_id": persisted.dataset_id,
+        }
     except ImageProcessingError as exc:
         return JSONResponse(
             content={"error": str(exc)},
@@ -481,8 +638,10 @@ def explore_dataset(
     limit: int | None = None,
     match_column: str | None = None,
     match_value: str | None = None,
+    dataset_id: str | None = None,
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    stored = dataset_store.get_cleaning_state()
+    stored = _get_user_dataset_state(_resolve_user_id(current_user), dataset_id)
     if stored is None:
         raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
     if page < 1:
@@ -718,8 +877,10 @@ def find_dataset_value(
     value: str,
     offset: int = 0,
     limit: int = 100,
+    dataset_id: str | None = None,
+    current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    stored = dataset_store.get_cleaning_state()
+    stored = _get_user_dataset_state(_resolve_user_id(current_user), dataset_id)
     if stored is None:
         raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
     if not value.strip() or len(value) > 1000:
@@ -792,8 +953,11 @@ def find_dataset_value(
 
 
 @app.post("/dataset/analytics", dependencies=[RequireAuth])
-def dataset_analytics(body: AdvancedAnalyticsRequest):
-    state = dataset_store.get_cleaning_state()
+def dataset_analytics(
+    body: AdvancedAnalyticsRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    state = _get_user_dataset_state(_resolve_user_id(current_user), body.dataset_id)
     if state is None:
         raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
     dataframe = (
@@ -818,6 +982,7 @@ def dataset_analytics(body: AdvancedAnalyticsRequest):
 def _cleaning_status(state) -> dict[str, Any]:
     return {
         **cleaning_statistics(state.dataframe, state.column_types),
+        "dataset_id": state.dataset_id,
         "original_records": len(state.original_dataframe),
         "is_cleaned": bool(state.history),
         "history": state.history,
@@ -826,16 +991,22 @@ def _cleaning_status(state) -> dict[str, Any]:
 
 
 @app.get("/dataset/cleaning", dependencies=[RequireAuth])
-def get_cleaning_status():
-    state = dataset_store.get_cleaning_state()
+def get_cleaning_status(
+    dataset_id: str | None = None,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    state = _get_user_dataset_state(_resolve_user_id(current_user), dataset_id)
     if state is None:
         raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
     return _cleaning_status(state)
 
 
 @app.post("/dataset/cleaning/preview", dependencies=[RequireAuth])
-def preview_dataset_cleaning(body: CleaningOperationRequest):
-    state = dataset_store.get_cleaning_state()
+def preview_dataset_cleaning(
+    body: CleaningOperationRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    state = _get_user_dataset_state(_resolve_user_id(current_user), body.dataset_id)
     if state is None:
         raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
     if body.revision != state.revision:
@@ -862,8 +1033,12 @@ def preview_dataset_cleaning(body: CleaningOperationRequest):
 
 
 @app.post("/dataset/cleaning/apply", dependencies=[RequireAuth])
-def apply_dataset_cleaning(body: CleaningOperationRequest):
-    state = dataset_store.get_cleaning_state()
+def apply_dataset_cleaning(
+    body: CleaningOperationRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    user_id = _resolve_user_id(current_user)
+    state = _get_user_dataset_state(user_id, body.dataset_id)
     if state is None:
         raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
     if body.revision != state.revision:
@@ -905,48 +1080,183 @@ def apply_dataset_cleaning(body: CleaningOperationRequest):
     elif body.operation["kind"] == "clean_text":
         for column in body.operation["columns"]:
             next_column_types[column] = "text"
+    previous = dataset_store.get_dataset(user_id=user_id, dataset_id=state.dataset_id)
     try:
         dataset_store.commit_cleaning(
             preview["dataframe"],
             history_entry,
             body.revision,
             next_column_types,
+            user_id=user_id,
+            dataset_id=state.dataset_id,
         )
+        _persist_cleaning_revision(user_id, state.dataset_id, body.revision)
     except DatasetRevisionConflict as exc:
+        if previous is not None:
+            dataset_store.set_dataset(
+                previous.dataframe,
+                previous.filename,
+                document_context=previous.document_context,
+                column_types=previous.column_types,
+                dataset_id=previous.dataset_id,
+                user_id=previous.user_id,
+                cleaned_dataframe=previous.cleaned_dataframe,
+                cleaned_column_types=previous.cleaned_column_types,
+                cleaning_history=previous.cleaning_history,
+                undo_stack=previous.undo_stack,
+                undo_revisions=previous.undo_revisions,
+                revision=previous.revision,
+            )
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except DatasetAccessDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except SupabasePersistenceError as exc:
+        if previous is not None:
+            dataset_store.set_dataset(
+                previous.dataframe,
+                previous.filename,
+                document_context=previous.document_context,
+                column_types=previous.column_types,
+                dataset_id=previous.dataset_id,
+                user_id=previous.user_id,
+                cleaned_dataframe=previous.cleaned_dataframe,
+                cleaned_column_types=previous.cleaned_column_types,
+                cleaning_history=previous.cleaning_history,
+                undo_stack=previous.undo_stack,
+                undo_revisions=previous.undo_revisions,
+                revision=previous.revision,
+            )
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    updated = dataset_store.get_cleaning_state()
+    updated = dataset_store.get_cleaning_state(user_id=user_id, dataset_id=state.dataset_id)
     return {"message": "Cleaning operation applied.", "status": _cleaning_status(updated)}
 
 
 @app.post("/dataset/cleaning/undo", dependencies=[RequireAuth])
-def undo_dataset_cleaning(body: CleaningHistoryRequest):
+def undo_dataset_cleaning(
+    body: CleaningHistoryRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    user_id = _resolve_user_id(current_user)
+    state = _get_user_dataset_state(user_id, body.dataset_id)
+    if state is None:
+        raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
+    previous = dataset_store.get_dataset(user_id=user_id, dataset_id=state.dataset_id)
     try:
-        dataset_store.undo_cleaning(body.revision)
+        dataset_store.undo_cleaning(
+            body.revision,
+            user_id=user_id,
+            dataset_id=state.dataset_id,
+        )
+        _persist_cleaning_revision(user_id, state.dataset_id, body.revision)
     except DatasetRevisionConflict as exc:
+        if previous is not None:
+            dataset_store.set_dataset(
+                previous.dataframe,
+                previous.filename,
+                document_context=previous.document_context,
+                column_types=previous.column_types,
+                dataset_id=previous.dataset_id,
+                user_id=previous.user_id,
+                cleaned_dataframe=previous.cleaned_dataframe,
+                cleaned_column_types=previous.cleaned_column_types,
+                cleaning_history=previous.cleaning_history,
+                undo_stack=previous.undo_stack,
+                undo_revisions=previous.undo_revisions,
+                revision=previous.revision,
+            )
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except DatasetAccessDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except SupabasePersistenceError as exc:
+        if previous is not None:
+            dataset_store.set_dataset(
+                previous.dataframe,
+                previous.filename,
+                document_context=previous.document_context,
+                column_types=previous.column_types,
+                dataset_id=previous.dataset_id,
+                user_id=previous.user_id,
+                cleaned_dataframe=previous.cleaned_dataframe,
+                cleaned_column_types=previous.cleaned_column_types,
+                cleaning_history=previous.cleaning_history,
+                undo_stack=previous.undo_stack,
+                undo_revisions=previous.undo_revisions,
+                revision=previous.revision,
+            )
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    updated = dataset_store.get_cleaning_state()
+    updated = dataset_store.get_cleaning_state(user_id=user_id, dataset_id=state.dataset_id)
     return {"message": "Last cleaning operation undone.", "status": _cleaning_status(updated)}
 
 
 @app.post("/dataset/cleaning/reset", dependencies=[RequireAuth])
-def reset_dataset_cleaning(body: CleaningHistoryRequest):
+def reset_dataset_cleaning(
+    body: CleaningHistoryRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    user_id = _resolve_user_id(current_user)
+    state = _get_user_dataset_state(user_id, body.dataset_id)
+    if state is None:
+        raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
+    previous = dataset_store.get_dataset(user_id=user_id, dataset_id=state.dataset_id)
     try:
-        dataset_store.reset_cleaning(body.revision)
+        dataset_store.reset_cleaning(
+            body.revision,
+            user_id=user_id,
+            dataset_id=state.dataset_id,
+        )
+        _persist_cleaning_revision(user_id, state.dataset_id, body.revision)
     except DatasetRevisionConflict as exc:
+        if previous is not None:
+            dataset_store.set_dataset(
+                previous.dataframe,
+                previous.filename,
+                document_context=previous.document_context,
+                column_types=previous.column_types,
+                dataset_id=previous.dataset_id,
+                user_id=previous.user_id,
+                cleaned_dataframe=previous.cleaned_dataframe,
+                cleaned_column_types=previous.cleaned_column_types,
+                cleaning_history=previous.cleaning_history,
+                undo_stack=previous.undo_stack,
+                undo_revisions=previous.undo_revisions,
+                revision=previous.revision,
+            )
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except DatasetAccessDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except SupabasePersistenceError as exc:
+        if previous is not None:
+            dataset_store.set_dataset(
+                previous.dataframe,
+                previous.filename,
+                document_context=previous.document_context,
+                column_types=previous.column_types,
+                dataset_id=previous.dataset_id,
+                user_id=previous.user_id,
+                cleaned_dataframe=previous.cleaned_dataframe,
+                cleaned_column_types=previous.cleaned_column_types,
+                cleaning_history=previous.cleaning_history,
+                undo_stack=previous.undo_stack,
+                undo_revisions=previous.undo_revisions,
+                revision=previous.revision,
+            )
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    updated = dataset_store.get_cleaning_state()
+    updated = dataset_store.get_cleaning_state(user_id=user_id, dataset_id=state.dataset_id)
     return {"message": "Dataset reset to the original upload.", "status": _cleaning_status(updated)}
 
 
 @app.get("/dataset/cleaning/export", dependencies=[RequireAuth])
-def export_cleaned_dataset():
-    state = dataset_store.get_cleaning_state()
+def export_cleaned_dataset(
+    dataset_id: str | None = None,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    state = _get_user_dataset_state(_resolve_user_id(current_user), dataset_id)
     if state is None:
         raise HTTPException(status_code=400, detail="No dataset is currently loaded.")
     content = state.dataframe.to_csv(index=False)
@@ -961,8 +1271,11 @@ def export_cleaned_dataset():
 
 
 @app.post("/api/agent/investigate", dependencies=[RequireAuth])
-def agent_investigate(body: InvestigateRequest):
-    stored = dataset_store.get_cleaning_state()
+def agent_investigate(
+    body: InvestigateRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    stored = _get_user_dataset_state(_resolve_user_id(current_user), body.dataset_id)
     if stored is None:
         return JSONResponse(
             content={

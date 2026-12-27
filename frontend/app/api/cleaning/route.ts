@@ -18,9 +18,11 @@ async function jsonResponse(response: Response) {
   }
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const response = await fetchBackend("/dataset/cleaning");
+    const response = await fetchBackend(
+      `/dataset/cleaning${request.nextUrl.search}`
+    );
     return await jsonResponse(response);
   } catch (error) {
     console.error("[Cleaning Proxy] Error:", error);

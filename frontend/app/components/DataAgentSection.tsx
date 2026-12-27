@@ -126,8 +126,10 @@ function InvestigationDetails({
 
 export default function DataAgentSection({
   hasDataset,
+  datasetId = null,
 }: {
   hasDataset: boolean;
+  datasetId?: string | null;
 }) {
   const [question, setQuestion] = useState("");
   const [isInvestigating, setIsInvestigating] = useState(false);
@@ -163,7 +165,11 @@ export default function DataAgentSection({
         .slice(-MAX_CONVERSATION_MESSAGES);
 
       try {
-        const result = await investigateDataset(currentQuestion, conversationHistory);
+        const result = await investigateDataset(
+          currentQuestion,
+          conversationHistory,
+          datasetId
+        );
         const assistantMessageId = ++nextMessageIdRef.current;
         setMessages((current) => [
           ...current,
@@ -189,7 +195,7 @@ export default function DataAgentSection({
         inFlightRef.current = false;
       }
     },
-    [hasDataset, messages, question]
+    [datasetId, hasDataset, messages, question]
   );
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {

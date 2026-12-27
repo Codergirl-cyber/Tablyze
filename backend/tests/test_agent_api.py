@@ -14,8 +14,12 @@ import main  # noqa: E402
 class AgentApiTests(unittest.TestCase):
     def setUp(self):
         main.app.dependency_overrides[main.get_current_user] = (
-            lambda: main.AuthenticatedUser(id="test-user-1")
+            lambda: main.AuthenticatedUser(id="default-user")
         )
+        self._repo_load_patch = patch.object(main.dataset_repository, "load_dataset", return_value=None)
+        self._repo_latest_patch = patch.object(main.dataset_repository, "load_latest_dataset", return_value=None)
+        self._repo_load_patch.start()
+        self._repo_latest_patch.start()
         self.client = TestClient(main.app)
         main.dataset_store.set_dataset(
             pd.DataFrame({"age": [20, None, 40]}),
@@ -23,6 +27,8 @@ class AgentApiTests(unittest.TestCase):
         )
 
     def tearDown(self):
+        self._repo_latest_patch.stop()
+        self._repo_load_patch.stop()
         main.app.dependency_overrides.pop(main.get_current_user, None)
 
     def test_investigation_accepts_empty_history_and_preserves_response_contract(self):

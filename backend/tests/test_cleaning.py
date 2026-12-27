@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pandas as pd
 from fastapi import HTTPException
@@ -15,11 +16,20 @@ from cleaning import cleaning_statistics, preview_cleaning  # noqa: E402
 class CleaningTests(unittest.TestCase):
     def setUp(self):
         main.app.dependency_overrides[main.get_current_user] = (
-            lambda: main.AuthenticatedUser(id="test-user-1")
+            lambda: main.AuthenticatedUser(id="default-user")
         )
+        self._repo_load_patch = patch.object(main.dataset_repository, "load_dataset", return_value=None)
+        self._repo_latest_patch = patch.object(main.dataset_repository, "load_latest_dataset", return_value=None)
+        self._repo_save_patch = patch.object(main.dataset_repository, "save_revision", return_value=None)
+        self._repo_load_patch.start()
+        self._repo_latest_patch.start()
+        self._repo_save_patch.start()
         self.client = TestClient(main.app)
 
     def tearDown(self):
+        self._repo_save_patch.stop()
+        self._repo_latest_patch.stop()
+        self._repo_load_patch.stop()
         main.app.dependency_overrides.pop(main.get_current_user, None)
 
     def test_missing_value_preview_apply_and_original_preservation(self):

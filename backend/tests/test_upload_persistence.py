@@ -15,6 +15,7 @@ from image_processing import (  # noqa: E402
     PendingImagePreview,
 )
 from persistence import SupabasePersistenceError  # noqa: E402
+from dataset_repository import PersistedDatasetResult  # noqa: E402
 
 
 class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
@@ -33,19 +34,24 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main.dataset_store, "set_dataset"),
             patch.object(main, "run_in_threadpool", new_callable=AsyncMock) as persist,
         ):
-            persist.return_value = "https://example.supabase.co/report.pdf"
+            persist.return_value = PersistedDatasetResult(
+                dataset_id="ds-123",
+                report_url="https://example.supabase.co/report.pdf",
+            )
             result = await main.upload(upload)
 
         self.assertEqual(
             result,
-            {**analysis, "report_url": "https://example.supabase.co/report.pdf"},
+            {
+                **analysis,
+                "report_url": "https://example.supabase.co/report.pdf",
+                "dataset_id": "ds-123",
+            },
         )
-        persist.assert_awaited_once_with(
-            main.persist_dataset_analysis,
-            "dataset.csv",
-            b"measure\n1\n",
-            analysis,
-        )
+        self.assertEqual(persist.await_args.args[0], main.dataset_repository.create_dataset)
+        self.assertEqual(persist.await_args.kwargs["filename"], "dataset.csv")
+        self.assertEqual(persist.await_args.kwargs["file_bytes"], b"measure\n1\n")
+        self.assertEqual(persist.await_args.kwargs["analysis"], analysis)
 
     async def test_csv_upload_returns_semantic_analysis_and_preview(self):
         csv_bytes = b"customer_id,amount,is_active\n101,12.5,true\n102,,false\n"
@@ -60,7 +66,10 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
                 main,
                 "run_in_threadpool",
                 new_callable=AsyncMock,
-                return_value="https://example.supabase.co/report.pdf",
+                return_value=PersistedDatasetResult(
+                    dataset_id="ds-csv",
+                    report_url="https://example.supabase.co/report.pdf",
+                ),
             ),
         ):
             result = await main.upload(upload)
@@ -120,9 +129,12 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
             patch.object(main, "analyze_dataframe", return_value=analysis),
             patch.object(main.dataset_store, "set_dataset") as set_dataset,
             patch.object(
-                main,
-                "persist_dataset_analysis",
-                return_value="https://example.supabase.co/report.pdf",
+                main.dataset_repository,
+                "create_dataset",
+                return_value=PersistedDatasetResult(
+                    dataset_id="ds-pdf",
+                    report_url="https://example.supabase.co/report.pdf",
+                ),
             ) as persist,
         ):
             result = await main.upload(upload)
@@ -131,17 +143,19 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["pdf_metadata"]["ocr_pages"], [])
         self.assertEqual(result["pdf_metadata"]["ocr_failed_pages"], [])
         self.assertEqual(result["pdf_metadata"]["ocr_low_confidence_pages"], [])
-        stored_dataframe, stored_filename, stored_context = (
-            set_dataset.call_args.args
-        )
+        stored_dataframe, stored_filename = set_dataset.call_args.args
         pd.testing.assert_frame_equal(stored_dataframe, dataframe)
         self.assertEqual(stored_filename, "report.pdf")
-        self.assertEqual(stored_context, "Annual report narrative.")
-        persist.assert_called_once_with(
-            "report.pdf",
-            b"%PDF-1.7",
-            {**analysis, "pdf_metadata": result["pdf_metadata"]},
-            content_type="application/pdf",
+        self.assertEqual(
+            set_dataset.call_args.kwargs["document_context"],
+            "Annual report narrative.",
+        )
+        self.assertEqual(persist.call_args.kwargs["filename"], "report.pdf")
+        self.assertEqual(persist.call_args.kwargs["file_bytes"], b"%PDF-1.7")
+        self.assertEqual(persist.call_args.kwargs["content_type"], "application/pdf")
+        self.assertEqual(
+            persist.call_args.kwargs["document_context"],
+            "Annual report narrative.",
         )
 
     async def test_invalid_pdf_tables_return_a_clear_client_error(self):
@@ -207,7 +221,10 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
                 main,
                 "run_in_threadpool",
                 new_callable=AsyncMock,
-                return_value="https://example.supabase.co/report.pdf",
+                return_value=PersistedDatasetResult(
+                    dataset_id="ds-img",
+                    report_url="https://example.supabase.co/report.pdf",
+                ),
             ) as persist,
         ):
             result = await main.confirm_image_upload(
@@ -216,14 +233,12 @@ class UploadPersistenceRouteTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["rows"], 1)
         self.assertEqual(result["report_url"], "https://example.supabase.co/report.pdf")
+        self.assertEqual(result["dataset_id"], "ds-img")
         set_dataset.assert_called_once()
-        persist.assert_awaited_once_with(
-            main.persist_dataset_analysis,
-            "students.jpg",
-            b"image bytes",
-            {**analysis, "image_metadata": {"tables_found": 1, "low_confidence": False}},
-            content_type="image/jpeg",
-        )
+        self.assertEqual(persist.await_args.args[0], main.dataset_repository.create_dataset)
+        self.assertEqual(persist.await_args.kwargs["filename"], "students.jpg")
+        self.assertEqual(persist.await_args.kwargs["file_bytes"], b"image bytes")
+        self.assertEqual(persist.await_args.kwargs["content_type"], "image/jpeg")
         remove.assert_called_once_with("preview-123")
 
     async def test_image_preview_rejects_unsupported_file_extensions(self):

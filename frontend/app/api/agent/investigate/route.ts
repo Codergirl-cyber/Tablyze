@@ -102,6 +102,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const datasetId =
+      isRecord(parsed) && typeof parsed.dataset_id === "string" && parsed.dataset_id.trim()
+        ? parsed.dataset_id.trim()
+        : undefined;
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 120000);
 
@@ -110,7 +115,11 @@ export async function POST(request: NextRequest) {
       upstreamResponse = await fetchBackend("/api/agent/investigate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, conversation_history: conversationHistory }),
+        body: JSON.stringify({
+          question,
+          conversation_history: conversationHistory,
+          ...(datasetId ? { dataset_id: datasetId } : {}),
+        }),
         signal: controller.signal,
       });
     } finally {

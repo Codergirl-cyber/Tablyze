@@ -198,7 +198,8 @@ function limitConversationHistory(
 
 export async function investigateDataset(
   question: string,
-  conversationHistory: ConversationMessage[] = []
+  conversationHistory: ConversationMessage[] = [],
+  datasetId: string | null = null
 ): Promise<InvestigateResponse> {
   const trimmed = question.trim();
   if (!trimmed) {
@@ -227,6 +228,7 @@ export async function investigateDataset(
       body: JSON.stringify({
         question: trimmed,
         conversation_history: boundedConversationHistory,
+        ...(datasetId ? { dataset_id: datasetId } : {}),
       }),
     });
   } catch {

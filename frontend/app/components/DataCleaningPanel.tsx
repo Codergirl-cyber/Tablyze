@@ -135,10 +135,12 @@ function PreviewTable({ rows }: { rows: PreviewRow[] }) {
 
 export default function DataCleaningPanel({
   datasetVersion,
+  datasetId = null,
   onDatasetChanged,
   onStatusChange,
 }: {
   datasetVersion: number;
+  datasetId?: string | null;
   onDatasetChanged: () => void;
   onStatusChange: (status: CleaningStatus) => void;
 }) {
@@ -162,7 +164,8 @@ export default function DataCleaningPanel({
   const [message, setMessage] = useState<string | null>(null);
 
   const loadStatus = useCallback(async (signal?: AbortSignal) => {
-    const response = await fetch("/api/cleaning", { cache: "no-store", signal });
+    const query = datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : "";
+    const response = await fetch(`/api/cleaning${query}`, { cache: "no-store", signal });
     const payload: unknown = await response.json();
     if (!isRecord(payload)) throw new Error("The cleaning service returned an invalid status.");
     if (!response.ok) throw new Error(errorMessage(payload));
@@ -171,7 +174,7 @@ export default function DataCleaningPanel({
     setStatus(nextStatus);
     onStatusChange(nextStatus);
     return nextStatus;
-  }, [onStatusChange]);
+  }, [datasetId, onStatusChange]);
 
   useEffect(() => {
     let active = true;
@@ -254,7 +257,12 @@ export default function DataCleaningPanel({
     const response = await fetch("/api/cleaning", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, revision, ...(operation ? { operation } : {}) }),
+      body: JSON.stringify({
+        ...(datasetId ? { dataset_id: datasetId } : {}),
+        action,
+        revision,
+        ...(operation ? { operation } : {}),
+      }),
     });
     const payload: unknown = await response.json();
     if (!isRecord(payload)) throw new Error("The cleaning service returned an invalid response.");
@@ -337,7 +345,8 @@ export default function DataCleaningPanel({
     setIsWorking(true);
     setError(null);
     try {
-      const response = await fetch("/api/cleaning/export", { cache: "no-store" });
+      const query = datasetId ? `?dataset_id=${encodeURIComponent(datasetId)}` : "";
+      const response = await fetch(`/api/cleaning/export${query}`, { cache: "no-store" });
       if (!response.ok) {
         const payload: unknown = await response.json();
         throw new Error(isRecord(payload) ? errorMessage(payload) : "Unable to export the cleaned dataset.");

@@ -220,7 +220,12 @@ class FastAPIAuthTests(unittest.TestCase):
     def test_valid_rs256_and_es256_tokens_allow_protected_endpoint_access(self):
         import pandas as pd
 
-        main.dataset_store.set_dataset(pd.DataFrame({"value": [1, 2]}), "numbers.csv")
+        main.dataset_store.set_dataset(
+            pd.DataFrame({"value": [1, 2]}),
+            "numbers.csv",
+            dataset_id="auth-test-ds",
+            user_id="user-ec",
+        )
         rsa_token = self._make_token(sub="user-rsa", alg="RS256", kid="rsa-1")
         ec_token = self._make_token(sub="user-ec", alg="ES256", kid="ec-1")
         fake_client = _FakeJWKClient({"rsa-1": self.rsa_public, "ec-1": self.ec_public})

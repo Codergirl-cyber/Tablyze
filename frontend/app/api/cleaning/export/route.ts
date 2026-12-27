@@ -1,9 +1,11 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { fetchBackend } from "../../../lib/backend-proxy";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const response = await fetchBackend("/dataset/cleaning/export");
+    const response = await fetchBackend(
+      `/dataset/cleaning/export${request.nextUrl.search}`
+    );
     const headers = new Headers();
     const contentType = response.headers.get("content-type");
     const disposition = response.headers.get("content-disposition");
