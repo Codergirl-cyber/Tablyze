@@ -231,9 +231,11 @@ function formatNumber(value: number): string {
 
 export default function DataExplorer({
   datasetVersion,
+  datasetId = null,
   initialColumns,
 }: {
   datasetVersion: number;
+  datasetId?: string | null;
   initialColumns: string[];
 }) {
   const [page, setPage] = useState(1);
@@ -294,12 +296,15 @@ export default function DataExplorer({
         }))
       ),
     });
+    if (datasetId) {
+      params.set("dataset_id", datasetId);
+    }
     if (sort) {
       params.set("sort_by", sort.column);
       params.set("sort_order", sort.order);
     }
     return `/api/dataset?${params.toString()}`;
-  }, [activeFilters, columnTypes, filters, page, pageSize, search, sort]);
+  }, [activeFilters, columnTypes, datasetId, filters, page, pageSize, search, sort]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -423,6 +428,9 @@ export default function DataExplorer({
         offset: String(offset),
         limit: String(RETRIEVAL_PAGE_SIZE),
       });
+      if (datasetId) {
+        params.set("dataset_id", datasetId);
+      }
       const response = await fetch(`/api/dataset/find?${params.toString()}`, {
         cache: "no-store",
       });
@@ -457,7 +465,7 @@ export default function DataExplorer({
     } finally {
       setIsFindingValue(false);
     }
-  }, []);
+  }, [datasetId]);
 
   const toggleRetrievedColumn = (column: string, checked: boolean) => {
     const current = columnSelection ?? columns;
@@ -1495,6 +1503,7 @@ export default function DataExplorer({
         <DataCleaningPanel
           key={datasetVersion}
           datasetVersion={datasetVersion}
+          datasetId={datasetId}
           onDatasetChanged={refreshAfterCleaning}
           onStatusChange={setCleaningStatus}
         />
@@ -1504,6 +1513,7 @@ export default function DataExplorer({
       <AdvancedAnalytics
         key={datasetVersion}
         datasetVersion={datasetVersion}
+        datasetId={datasetId}
         dataRevision={requestVersion}
         columnTypes={columnTypes}
       />

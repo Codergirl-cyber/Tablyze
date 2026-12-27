@@ -14,6 +14,20 @@ import main  # noqa: E402
 
 
 class DatasetExplorerRouteTests(unittest.TestCase):
+    def setUp(self):
+        main.app.dependency_overrides[main.get_current_user] = (
+            lambda: main.AuthenticatedUser(id="default-user")
+        )
+        self._repo_load_patch = patch.object(main.dataset_repository, "load_dataset", return_value=None)
+        self._repo_latest_patch = patch.object(main.dataset_repository, "load_latest_dataset", return_value=None)
+        self._repo_load_patch.start()
+        self._repo_latest_patch.start()
+
+    def tearDown(self):
+        self._repo_latest_patch.stop()
+        self._repo_load_patch.stop()
+        main.app.dependency_overrides.pop(main.get_current_user, None)
+
     def test_dataset_http_route_supports_combined_read_only_retrieval(self):
         dataframe = pd.DataFrame(
             {

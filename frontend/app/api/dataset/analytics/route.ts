@@ -1,9 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const backendBaseUrl =
-  process.env.BACKEND_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  "http://127.0.0.1:8000";
+import { fetchBackend } from "../../../lib/backend-proxy";
 
 export async function POST(request: NextRequest) {
   let body: unknown;
@@ -17,11 +13,10 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const response = await fetch(`${backendBaseUrl}/dataset/analytics`, {
+    const response = await fetchBackend("/dataset/analytics", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-      cache: "no-store",
     });
     const text = await response.text();
     try {

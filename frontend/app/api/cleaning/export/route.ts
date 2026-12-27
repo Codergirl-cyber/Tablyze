@@ -1,15 +1,11 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { fetchBackend } from "../../../lib/backend-proxy";
 
-const backendBaseUrl =
-  process.env.BACKEND_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  "http://127.0.0.1:8000";
-
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const response = await fetch(`${backendBaseUrl}/dataset/cleaning/export`, {
-      cache: "no-store",
-    });
+    const response = await fetchBackend(
+      `/dataset/cleaning/export${request.nextUrl.search}`
+    );
     const headers = new Headers();
     const contentType = response.headers.get("content-type");
     const disposition = response.headers.get("content-disposition");

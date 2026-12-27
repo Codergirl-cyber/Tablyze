@@ -1,15 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fetchBackend } from "../../../lib/backend-proxy";
 
 export async function GET(request: NextRequest) {
-  const backendUrl =
-    process.env.BACKEND_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    "http://127.0.0.1:8000";
-
   try {
-    const upstreamResponse = await fetch(
-      `${backendUrl}/dataset/find${request.nextUrl.search}`,
-      { cache: "no-store" }
+    const upstreamResponse = await fetchBackend(
+      `/dataset/find${request.nextUrl.search}`
     );
     const responseText = await upstreamResponse.text();
 

@@ -889,6 +889,7 @@ export default function DashboardWorkspace({
                   <DataExplorer
                     key={uploadSession}
                     datasetVersion={uploadSession}
+                    datasetId={typeof result?.dataset_id === "string" ? result.dataset_id : null}
                     initialColumns={derived?.dataPreview?.length
                       ? Object.keys(derived.dataPreview[0])
                       : []}
@@ -1056,6 +1057,7 @@ export default function DashboardWorkspace({
             <DataAgentSection
               key={`${uploadSession}-${hasAnalysis}`}
               hasDataset={hasAnalysis}
+              datasetId={typeof result?.dataset_id === "string" ? result.dataset_id : null}
             />
           </DashboardShell>
         </div>
