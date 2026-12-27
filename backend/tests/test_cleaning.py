@@ -14,7 +14,13 @@ from cleaning import cleaning_statistics, preview_cleaning  # noqa: E402
 
 class CleaningTests(unittest.TestCase):
     def setUp(self):
+        main.app.dependency_overrides[main.get_current_user] = (
+            lambda: main.AuthenticatedUser(id="test-user-1")
+        )
         self.client = TestClient(main.app)
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(main.get_current_user, None)
 
     def test_missing_value_preview_apply_and_original_preservation(self):
         dataframe = pd.DataFrame(

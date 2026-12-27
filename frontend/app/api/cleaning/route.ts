@@ -1,9 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const backendBaseUrl =
-  process.env.BACKEND_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  "http://127.0.0.1:8000";
+import { fetchBackend } from "../../lib/backend-proxy";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -24,9 +20,7 @@ async function jsonResponse(response: Response) {
 
 export async function GET() {
   try {
-    const response = await fetch(`${backendBaseUrl}/dataset/cleaning`, {
-      cache: "no-store",
-    });
+    const response = await fetchBackend("/dataset/cleaning");
     return await jsonResponse(response);
   } catch (error) {
     console.error("[Cleaning Proxy] Error:", error);
@@ -66,13 +60,12 @@ export async function POST(request: NextRequest) {
   delete payload.action;
 
   try {
-    const response = await fetch(
-      `${backendBaseUrl}/dataset/cleaning/${paths[action]}`,
+    const response = await fetchBackend(
+      `/dataset/cleaning/${paths[action]}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-        cache: "no-store",
       }
     );
     return await jsonResponse(response);

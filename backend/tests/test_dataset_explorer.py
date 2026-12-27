@@ -14,6 +14,14 @@ import main  # noqa: E402
 
 
 class DatasetExplorerRouteTests(unittest.TestCase):
+    def setUp(self):
+        main.app.dependency_overrides[main.get_current_user] = (
+            lambda: main.AuthenticatedUser(id="test-user-1")
+        )
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(main.get_current_user, None)
+
     def test_dataset_http_route_supports_combined_read_only_retrieval(self):
         dataframe = pd.DataFrame(
             {

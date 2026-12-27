@@ -17,7 +17,7 @@ from dotenv import load_dotenv
 
 load_dotenv(dotenv_path=BACKEND_DIR / ".env", override=False)
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import Depends, FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
@@ -40,6 +40,7 @@ from persistence import (
 )
 from agent.agent import AgentError, investigate
 from agent.state import DatasetRevisionConflict, dataset_store
+from auth import AuthenticatedUser, RequireAuth, get_current_user
 from image_processing import (
     ImagePreviewStore,
     ImageProcessingError,
@@ -138,6 +139,11 @@ def home():
     return {"status": "backend running"}
 
 
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
 @app.get("/debug/env")
 def debug_env():
     """Diagnostic endpoint to check runtime environment (safe, no secrets leaked)."""
@@ -154,7 +160,7 @@ def debug_env():
     }
 
 
-@app.post("/upload")
+@app.post("/upload", dependencies=[RequireAuth])
 async def upload(file: UploadFile = File(...)):
     try:
         if not file.filename:
@@ -311,7 +317,7 @@ async def upload(file: UploadFile = File(...)):
         )
 
 
-@app.post("/upload/image/preview")
+@app.post("/upload/image/preview", dependencies=[RequireAuth])
 async def preview_image_upload(file: UploadFile = File(...)):
     try:
         if not file.filename:
@@ -372,7 +378,7 @@ async def preview_image_upload(file: UploadFile = File(...)):
         )
 
 
-@app.post("/upload/image/confirm")
+@app.post("/upload/image/confirm", dependencies=[RequireAuth])
 async def confirm_image_upload(body: ImagePreviewConfirmRequest):
     try:
         preview = image_preview_store.get(body.preview_id)
@@ -415,7 +421,7 @@ async def confirm_image_upload(body: ImagePreviewConfirmRequest):
         )
 
 
-@app.post("/upload/image/cancel")
+@app.post("/upload/image/cancel", dependencies=[RequireAuth])
 async def cancel_image_preview(body: ImagePreviewConfirmRequest):
     image_preview_store.remove(body.preview_id)
     return {"cancelled": True}
@@ -461,7 +467,7 @@ def _decode_list_parameter(value: str | None, label: str) -> list:
     return decoded
 
 
-@app.get("/dataset")
+@app.get("/dataset", dependencies=[RequireAuth])
 def explore_dataset(
     page: int = 1,
     page_size: int = 10,
@@ -707,7 +713,7 @@ def explore_dataset(
     }
 
 
-@app.get("/dataset/find")
+@app.get("/dataset/find", dependencies=[RequireAuth])
 def find_dataset_value(
     value: str,
     offset: int = 0,
@@ -785,7 +791,7 @@ def find_dataset_value(
     }
 
 
-@app.post("/dataset/analytics")
+@app.post("/dataset/analytics", dependencies=[RequireAuth])
 def dataset_analytics(body: AdvancedAnalyticsRequest):
     state = dataset_store.get_cleaning_state()
     if state is None:
@@ -819,7 +825,7 @@ def _cleaning_status(state) -> dict[str, Any]:
     }
 
 
-@app.get("/dataset/cleaning")
+@app.get("/dataset/cleaning", dependencies=[RequireAuth])
 def get_cleaning_status():
     state = dataset_store.get_cleaning_state()
     if state is None:
@@ -827,7 +833,7 @@ def get_cleaning_status():
     return _cleaning_status(state)
 
 
-@app.post("/dataset/cleaning/preview")
+@app.post("/dataset/cleaning/preview", dependencies=[RequireAuth])
 def preview_dataset_cleaning(body: CleaningOperationRequest):
     state = dataset_store.get_cleaning_state()
     if state is None:
@@ -855,7 +861,7 @@ def preview_dataset_cleaning(body: CleaningOperationRequest):
     }
 
 
-@app.post("/dataset/cleaning/apply")
+@app.post("/dataset/cleaning/apply", dependencies=[RequireAuth])
 def apply_dataset_cleaning(body: CleaningOperationRequest):
     state = dataset_store.get_cleaning_state()
     if state is None:
@@ -914,7 +920,7 @@ def apply_dataset_cleaning(body: CleaningOperationRequest):
     return {"message": "Cleaning operation applied.", "status": _cleaning_status(updated)}
 
 
-@app.post("/dataset/cleaning/undo")
+@app.post("/dataset/cleaning/undo", dependencies=[RequireAuth])
 def undo_dataset_cleaning(body: CleaningHistoryRequest):
     try:
         dataset_store.undo_cleaning(body.revision)
@@ -926,7 +932,7 @@ def undo_dataset_cleaning(body: CleaningHistoryRequest):
     return {"message": "Last cleaning operation undone.", "status": _cleaning_status(updated)}
 
 
-@app.post("/dataset/cleaning/reset")
+@app.post("/dataset/cleaning/reset", dependencies=[RequireAuth])
 def reset_dataset_cleaning(body: CleaningHistoryRequest):
     try:
         dataset_store.reset_cleaning(body.revision)
@@ -938,7 +944,7 @@ def reset_dataset_cleaning(body: CleaningHistoryRequest):
     return {"message": "Dataset reset to the original upload.", "status": _cleaning_status(updated)}
 
 
-@app.get("/dataset/cleaning/export")
+@app.get("/dataset/cleaning/export", dependencies=[RequireAuth])
 def export_cleaned_dataset():
     state = dataset_store.get_cleaning_state()
     if state is None:
@@ -954,7 +960,7 @@ def export_cleaned_dataset():
     )
 
 
-@app.post("/api/agent/investigate")
+@app.post("/api/agent/investigate", dependencies=[RequireAuth])
 def agent_investigate(body: InvestigateRequest):
     stored = dataset_store.get_cleaning_state()
     if stored is None:

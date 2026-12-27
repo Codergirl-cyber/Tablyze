@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fetchBackend } from "../../../lib/backend-proxy";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_CONVERSATION_MESSAGES = 20;
@@ -101,17 +102,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const backendUrl =
-      process.env.BACKEND_URL ||
-      process.env.NEXT_PUBLIC_API_URL ||
-      "http://127.0.0.1:8000";
-
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 120000);
 
     let upstreamResponse: Response;
     try {
-      upstreamResponse = await fetch(`${backendUrl}/api/agent/investigate`, {
+      upstreamResponse = await fetchBackend("/api/agent/investigate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question, conversation_history: conversationHistory }),

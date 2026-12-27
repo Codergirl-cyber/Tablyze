@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { fetchBackend, getBackendBaseUrl } from "../../lib/backend-proxy";
 
 export const maxDuration = 60;
 
@@ -61,13 +62,7 @@ export async function POST(request: NextRequest) {
       body = backendFormData;
     }
 
-    // Determine the backend URL.
-    // In production (Vercel), set BACKEND_URL or NEXT_PUBLIC_API_URL
-    // to the deployed backend URL, e.g. https://tablyze-cssx.vercel.app
-    const backendUrl =
-      process.env.BACKEND_URL ||
-      process.env.NEXT_PUBLIC_API_URL ||
-      "http://127.0.0.1:8000";
+    const backendUrl = getBackendBaseUrl();
 
     console.log(`[Upload Proxy] Forwarding to backend: ${backendUrl}${path}`);
 
@@ -76,7 +71,7 @@ export async function POST(request: NextRequest) {
 
     let upstreamResponse: Response;
     try {
-      upstreamResponse = await fetch(`${backendUrl}${path}`, {
+      upstreamResponse = await fetchBackend(path, {
         method: "POST",
         headers,
         body,

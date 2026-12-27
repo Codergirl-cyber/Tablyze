@@ -13,11 +13,17 @@ import main  # noqa: E402
 
 class AgentApiTests(unittest.TestCase):
     def setUp(self):
+        main.app.dependency_overrides[main.get_current_user] = (
+            lambda: main.AuthenticatedUser(id="test-user-1")
+        )
         self.client = TestClient(main.app)
         main.dataset_store.set_dataset(
             pd.DataFrame({"age": [20, None, 40]}),
             "people.csv",
         )
+
+    def tearDown(self):
+        main.app.dependency_overrides.pop(main.get_current_user, None)
 
     def test_investigation_accepts_empty_history_and_preserves_response_contract(self):
         payload = {
